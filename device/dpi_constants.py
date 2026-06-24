@@ -50,6 +50,13 @@ fz_action_txtfile = "/opt/dpi/xsaconf/rule/fz_action.txt"
 fz_template_txtfile = "/opt/dpi/xsaconf/rule/fz_template.txt"
 ip_segment_txtfile = "/opt/dpi/xsaconf/rule/ip_segment.txt"
 
+# ============== darea 到 pcap 源路径映射 ==============
+DAREA2PCAP_SRC = {
+    "1": "/dev/shm/sess/pcap/0x04a1",  # 信安
+    "2": "/dev/shm/sess/pcap/0x04a5",  # 数安
+    "3": "/dev/shm/sess/pcap/0x04a3",  # 网安
+}
+
 # ============== 动作到策略文件映射（来自 main_exe.py:7023，仅原始4项）==============
 # 注意：原始只有这4项，不包含 block, reset, forward, drop, alert, tariff
 action2policyfile = {

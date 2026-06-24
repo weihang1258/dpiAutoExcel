@@ -627,6 +627,38 @@ class SocketLinux:
         data = json.loads(data)
         return data["res"]
 
+    def extract_pcap_flow_five_tuples(self, pcap_dir, bufsize=4096):
+        """提取远端 pcap 目录下所有 pcap 文件的方向化五元组流。
+
+        调用 socket_server 端的 extract_pcap_flow_five_tuples，全包遍历 pcap，
+        按双向流分组并修正方向（TCP 三次握手 / HTTP 标识），每条流至多调整一次。
+
+        :param pcap_dir: 远端 pcap 文件所在目录（递归查找 *.pcap）
+        :return: list[dict]，每条流一项：
+                 {pcap, srcIp, srcPort, destIp, destPort, protoType}
+                 src=方向化后的客户端；ICMP 无端口，srcPort/destPort 为 "0"
+                 protoType: 1=TCP, 2=UDP, 3=SCTP, 4=ICMP
+        """
+        logger.info(f"提取pcap五元组流：{pcap_dir}")
+        data = {"pcap_dir": pcap_dir}
+        msg = struct.pack("i", 200) + json.dumps(obj=data).encode("utf-8")
+        msg = struct.pack("i", len(msg)) + msg
+        self.client.sendall(msg)
+        # 接收 4字节长度前缀 + JSON
+        data = self.client.recv(bufsize)
+        length = struct.unpack("i", data[:4])[0]
+        res = data[4:]
+        while len(res) < length:
+            tmp = self.client.recv(bufsize)
+            if not tmp:
+                time.sleep(0.01)
+            res += tmp
+        if len(res) > length:
+            raise RuntimeError(f"接收字节数大于原始字节数：接收{len(res)}，原始{length}")
+        result = json.loads(res.decode("utf-8"))
+        logger.info(f"提取pcap五元组流完成，共 {len(result)} 条流")
+        return result
+
     from scapy.all import rdpcap, wrpcap
     import os
 

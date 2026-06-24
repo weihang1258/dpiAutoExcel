@@ -836,3 +836,156 @@ if __name__ == '__main__':
 
     for m, n in tmp:
         logger.info([m, n])
+
+
+def parse_uploadrule(uploadrule_raw):
+    """解析 uploadrule 配置文本，返回每行的结构化信息列表。
+
+    uploadrule 每行格式（空格分隔）：
+      前7个字段: uploadmode uploadip uploadport uploaduser uploadpwd uploaddst uploadsrc
+      第8个字段: 程序类型（a），可省略
+      第9个字段: 扩展字段（uploadex_field），格式为 a|b|c|d|e，可省略（默认 "0|1|1"）
+      第10个字段: 压缩密码（uploadzippwd），可省略
+
+    扩展字段 a|b|c|d|e 含义：
+      a: 上传模式
+         0=正常模式，上传文件名不处理
+         1=tmp临时文件模式：将文件改成 .tmp 上传，上传成功后改回原文件名；ok不上传
+         2=将ok改成OK上传
+         5=一传多模式，d中表示传送文件份数
+      b: 压缩方式
+         0=不压缩
+         1=将txt压缩成tar.gz
+         2=将txt压缩成zip，文件名为.zip
+         3=将txt压缩成zip，文件名为.txt.gz
+         4=文件还原的上传模式
+         5=文件还原的上传模式
+         9=zip_complete 压缩（zip完整压缩模式）
+      c: 目录创建模式
+         0=不创建目录
+         1=正常模式，在服务器上创建与上传模式一样的目录
+         2=根据日期创建目录，格式为YYYYMMDD
+         3=根据日期创建目录，格式为YYYY-MM-DD
+         4=联通5G模式按省市创建目录
+         5=域名子系统模式创建目录
+         6=数安根据索引文件创建目录
+      d: 数据上传类型
+         0=正常模式，默认不填充数据类型
+         其他=填充的数据上传类型（联通上传文件统计时的类型值）
+         当a=5时表示一传多模式传送的文件份数
+      e: 本地备份
+         1=开启本地备份
+         0=关闭本地备份
+
+    不足的字段程序自动补默认值：a=0, b=1, c=1, d=0, e=0
+
+    Args:
+        uploadrule_raw: uploadrule 原始文本（多行，空格分隔）
+
+    Returns:
+        list[dict]: 每行解析结果，每项包含:
+            uploadmode, uploadip, uploadport, uploaduser, uploadpwd,
+            uploaddst, uploadsrc, program_type,
+            uploadex_field(原始字符串),
+            ex_a, ex_b, ex_c, ex_d, ex_e(扩展字段各子项),
+            compression(从ex_b推断: None/"zip"/"tar.gz"),
+            uploadzippwd
+    """
+    # 扩展字段默认值
+    _EX_DEFAULTS = {"a": "0", "b": "1", "c": "1", "d": "0", "e": "0"}
+
+    # ex_b 到 compression 的映射
+    _B2COMPRESSION = {
+        "0": None,       # 不压缩
+        "1": "tar.gz",   # tar.gz
+        "2": "zip",      # zip (.zip)
+        "3": "zip",      # zip (.txt.gz)
+        "4": None,       # 文件还原
+        "5": None,       # 文件还原
+        "9": "zip",      # zip_complete
+    }
+
+    rules = []
+    for line in uploadrule_raw.strip().split("\n"):
+        if not line.strip():
+            continue
+        parts = line.strip().split()
+        if len(parts) < 7:
+            continue
+
+        rule = {
+            "uploadmode": parts[0],
+            "uploadip": parts[1],
+            "uploadport": parts[2],
+            "uploaduser": parts[3],
+            "uploadpwd": parts[4],
+            "uploaddst": parts[5],
+            "uploadsrc": parts[6],
+        }
+
+        # 第8个字段: 程序类型
+        if len(parts) >= 8:
+            rule["program_type"] = parts[7]
+        else:
+            rule["program_type"] = "dpi"
+
+        # 第9个字段: 扩展字段
+        if len(parts) >= 9:
+            uploadex_field = parts[8]
+        else:
+            uploadex_field = "0|1|1"
+        rule["uploadex_field"] = uploadex_field
+
+        # 解析扩展字段各子项
+        ex_parts = uploadex_field.split("|")
+        ex_keys = ["a", "b", "c", "d", "e"]
+        for i, key in enumerate(ex_keys):
+            rule[f"ex_{key}"] = ex_parts[i] if i < len(ex_parts) else _EX_DEFAULTS[key]
+
+        # 从 ex_b 推断压缩方式
+        rule["compression"] = _B2COMPRESSION.get(rule["ex_b"], None)
+
+        # 第10个字段: 压缩密码
+        if len(parts) >= 10:
+            rule["uploadzippwd"] = parts[9]
+        else:
+            rule["uploadzippwd"] = None
+
+        rules.append(rule)
+    return rules
+
+
+def normalize_ip(ip_str):
+    """规范化 IP 地址，统一 IPv6 压缩表示和小写。
+
+    将 IPv4 保持原样（如 "10.6.1.1"），
+    将 IPv6 转为压缩表示并小写（如 "FE80::0001" → "fe80::1"），
+    无法解析时直接小写返回。
+
+    Args:
+        ip_str: IP 地址字符串（IPv4 或 IPv6）
+
+    Returns:
+        str: 规范化后的 IP 字符串
+    """
+    try:
+        addr = ipaddress.ip_address(ip_str)
+        return addr.compressed.lower()
+    except ValueError:
+        return str(ip_str).lower()
+
+
+def build_five_tuple_key(srcIp, destIp, srcPort, destPort, protocolType):
+    """构建五元组 key，IP 统一规范化用于匹配。
+
+    Args:
+        srcIp, destIp: IP 地址字符串（IPv4/IPv6 混合）
+        srcPort, destPort: 端口号
+        protocolType: 协议类型编号
+
+    Returns:
+        str: 五元组 key，格式 "srcIp_destIp_srcPort_destPort_protocolType"
+    """
+    srcIp_norm = normalize_ip(str(srcIp))
+    destIp_norm = normalize_ip(str(destIp))
+    return f"{srcIp_norm}_{destIp_norm}_{str(srcPort)}_{str(destPort)}_{str(protocolType)}"
