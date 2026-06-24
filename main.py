@@ -40,7 +40,7 @@ class SheetHandler:
         self.handler_func = handler_func
         self.group_name = group_name
 
-    def execute(self, p_excel, sheet_name, get_s_excel_path, path_save, tmp_sheets=None, session_id=None):
+    def execute(self, p_excel, sheet_name, get_s_excel_path, path_save, shared_xls=None, tmp_sheets=None, session_id=None):
         """执行处理函数"""
         kwargs = {
             'p_excel': p_excel,
@@ -48,6 +48,7 @@ class SheetHandler:
             'path': get_s_excel_path(),
             'newpath': path_save,
             'session_id': session_id,
+            'shared_xls': shared_xls,
         }
 
         # 特殊 sheet 需要额外参数
@@ -391,6 +392,9 @@ def run(excel_path, sheet=None):
 
         sheet_name2seconds = dict()
 
+        # 创建共享 Excel 实例，所有 sheet 复用，避免重复开关 Excel 进程
+        shared_xls = Excel(get_s_excel_path())
+
         for sheet_name in tmp_sheets:
             # 跳过不需要处理的 sheet
             if is_skip_sheet(sheet_name):
@@ -409,6 +413,7 @@ def run(excel_path, sheet=None):
                         sheet_name=sheet_name,
                         get_s_excel_path=get_s_excel_path,
                         path_save=path_save,
+                        shared_xls=shared_xls,
                         tmp_sheets=tmp_sheets if sheet_name == "actdomain发包" else None,
                         session_id=SESSION_ID
                     )
@@ -419,6 +424,9 @@ def run(excel_path, sheet=None):
             else:
                 logger.error(f"sheet:{sheet_name} 未找到对应的处理器，将直接跳过")
 
+            # 每个 sheet 执行完后刷新写入并保存，避免进程崩溃丢失全部结果
+            shared_xls.save(path=path_save)
+
             # 结束时间
             end_time = time.time()
             # 计算耗时（单位：秒）
@@ -426,6 +434,9 @@ def run(excel_path, sheet=None):
             seconds = int(duration)
             logger.info(f"sheet:{sheet_name}，执行耗时：{_format_duration(seconds)}")
             sheet_name2seconds[sheet_name] = seconds
+
+        # 关闭共享 Excel 实例
+        shared_xls.close()
 
         # 删除多余的 sheet
         _cleanup_report_sheets(path_save, tmp_sheets)
@@ -597,4 +608,4 @@ if __name__ == '__main__':
         run(excel_path=args.file, sheet=args.sheet)
     else:
         logger.warning("请使用参数 --help")
-        # run(excel_path="用例_gzfz_1050.xlsx", sheet="gwfz_accesslog")
+        # run(excel_path="用例_移动_1070.xlsx", sheet="pcapdump_log")

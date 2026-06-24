@@ -53,7 +53,7 @@ LOG_STRATEGY = "by_case"
 
 
 def mirrorvlan(p_excel: dict, sheets=("mirrorvlan",), path="用例", newpath=None,
-               session_id: str = None, log_strategy: str = LOG_STRATEGY):
+               session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None):
     """处理 MirrorVLAN 镜像VLAN测试。
 
     Args:
@@ -337,7 +337,7 @@ def mirrorvlan(p_excel: dict, sheets=("mirrorvlan",), path="用例", newpath=Non
 
                 # 写结果到excel
                 logger.info([result_list, mark])
-                result_deal(path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name], mark,
+                result_deal(shared_xls if shared_xls else path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name], mark,
                             newpath=newpath)
 
                 # 清空策略

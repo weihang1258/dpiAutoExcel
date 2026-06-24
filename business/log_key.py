@@ -19,7 +19,7 @@ import os
 import re
 import tempfile
 import time
-from utils.common import gettime, get_flow_timeout, wait_until, wait_not_until, setup_logging
+from utils.common import gettime, get_flow_timeout, wait_until, wait_not_until, setup_logging, parse_uploadrule, build_five_tuple_key
 from utils.log_parser import monitorlog
 from core.excel_reader import parser_excel, casename2exp_log, act_log
 from core.comparer import compare_exp
@@ -47,7 +47,7 @@ from device.dpi_constants import (
     fz_blurmatch_rulefile, fz_blurmatch_add_rulefile,
     fz_action_txtfile, ip_segment_txtfile, fz_template_txtfile,
     overseaip_ipsegsfile, xdr_filter_rulefile,
-    action2policyfile, src2logtype
+    action2policyfile, src2logtype, DAREA2PCAP_SRC
 )
 
 logger = setup_logging(log_file_path="log/log_key.log", logger_name="log_key")
@@ -69,8 +69,274 @@ import device.dpi as dpi_module
 import core.result as result_module
 
 
+# [pcapdump_log 定制] way 到 waytype 的映射（参考 pcapdump.py:219）
+_WAY2WAYTYPE = {"1": "12", "2": "13", "3": "14"}
+
+
+def _collect_pcapdump_case_info(cases):
+    """[pcapdump_log 定制] 从活跃用例策略中收集 pcapdump 相关信息。
+
+    从每个活跃用例的策略行中提取 darea、commandId、way、waytype，
+    用于计算 pcap 上报路径。
+
+    Args:
+        cases: 用例字典 {case_name: case_list}
+
+    Returns:
+        list[dict]: 活跃用例信息列表，每项包含:
+            case_name: 用例名
+            commandId: 命令ID（来自用例 commandId 字段）
+            darea: darea 值（来自策略行 darea= 字段）
+            way: way 值（来自策略行 way= 字段）
+            waytype: waytype 值（由 way 映射得到）
+    """
+    case_info_list = []
+    for case_name, case in cases.items():
+        if not case[0].get("用例名", None) or str(case[0].get("执行状态", "")) != "1":
+            continue
+        if case[0].get("策略"):
+            command_id = str(case[0].get("commandId", ""))
+            for line in case[0]["策略"].strip().split("\n"):
+                m_darea = re.search(r"darea=(\d+)", line)
+                m_way = re.search(r"way=(\d+)", line)
+                if m_darea:
+                    darea = m_darea.group(1)
+                    way = m_way.group(1) if m_way else "1"
+                    waytype = _WAY2WAYTYPE.get(way, "12")
+                    case_info_list.append({
+                        "case_name": case_name,
+                        "commandId": command_id,
+                        "darea": darea,
+                        "way": way,
+                        "waytype": waytype,
+                    })
+    return case_info_list
+
+
+def _match_pcap_upload_path(uploadrule_list, case_info_list, config, houseid):
+    """[pcapdump_log 定制] 为每个用例匹配 pcap 上报策略行，计算完整绝对路径并去重。
+
+    流程：
+    1. 遍历每个用例信息（含 darea/commandId/waytype）
+    2. 根据 darea 映射到 pcap 生成路径（DAREA2PCAP_SRC）
+    3. 用 pcap 生成路径匹配 uploadrule 各行的 uploadsrc 字段
+    4. 从匹配到的上报策略行提取扩展字段、压缩方式、密码等参数
+    5. 根据扩展字段的 c（目录创建模式）和用例的 commandId/waytype 计算 logserver 上的完整绝对路径
+    6. 同时计算 DPI 设备上的 pcap 源路径（spath_log）
+    7. 按 path_log 去重（同一用例多行策略、多流会产生相同路径），返回唯一路径列表
+
+    Args:
+        uploadrule_list: parse_uploadrule() 返回的结构化列表（含 ex_a/ex_b/ex_c/ex_d/ex_e/compression）
+        case_info_list: _collect_pcapdump_case_info() 返回的用例信息列表
+        config: 配置字典
+        houseid: house ID
+
+    Returns:
+        list[dict]: 去重后的上报路径信息列表，每项包含:
+            darea: darea 值
+            commandId: 命令ID
+            waytype: waytype 值
+            uploadsrc: pcap 源路径（DPI 设备端）
+            uploaddst: 上报目的路径（原始值）
+            uploadex_field: 扩展字段原始字符串
+            ex_a/ex_b/ex_c/ex_d/ex_e: 扩展字段各子项
+            compression: 压缩方式（从 ex_b 推断或 config 覆盖）
+            uploadzippwd: 压缩密码
+            path_log: logserver 上的完整绝对路径
+            spath_log: DPI 设备上的 pcap 源路径
+    """
+    sftppath = config["sftppath_logserver"].strip().rstrip("/")
+    curdate = datetime.datetime.now().strftime('%Y-%m-%d')
+    pcap_compression = config.get("pcapdump_log_compression", None)
+
+    # 用 path_log 作为 key 去重，保持插入顺序
+    dedup_map = {}
+
+    for ci in case_info_list:
+        darea = ci["darea"]
+        command_id = ci["commandId"]
+        waytype = ci["waytype"]
+
+        if darea not in DAREA2PCAP_SRC:
+            logger.warning(f"[pcapdump_log 定制] 未知 darea={darea}，跳过")
+            continue
+        pcap_src = DAREA2PCAP_SRC[darea]
+
+        # 在 uploadrule 行中找到 uploadsrc 匹配 pcap_src 的行
+        matched_rule = None
+        for rule in uploadrule_list:
+            if rule.get("uploadsrc") == pcap_src:
+                matched_rule = rule
+                break
+
+        if not matched_rule:
+            logger.warning(f"[pcapdump_log 定制] darea={darea} 对应的 pcap 生成路径 {pcap_src} 未在 uploadrule 中找到匹配")
+            continue
+
+        uploaddst = matched_rule["uploaddst"].strip().strip("/")
+        uploadsrc = matched_rule["uploadsrc"]
+        uploadex_field = matched_rule["uploadex_field"]
+        uploadzippwd = matched_rule.get("uploadzippwd")
+        ex_c = matched_rule.get("ex_c", "1")
+        # 压缩方式：优先从 config 获取，否则从 parse_uploadrule 推断的 compression
+        compression = pcap_compression if pcap_compression else matched_rule.get("compression")
+
+        # 计算 logserver 上的完整绝对路径（用 sftppath_logserver 聚合）
+        base_path = sftppath + "/" + uploaddst
+
+        if uploadex_field == "1|9":
+            # 1|9 是 pcap 上报专用特殊模式（a=1, b=9, c/d/e=默认值）
+            # logserver 路径: sftppath_logserver/uploaddst/houseid/waytype/YYYY-MM-DD/commandid
+            # 示例: /xdr/100000000012345/12/2026-06-23/10200001/xxx.zip_complete
+            # DPI 源路径: uploadsrc/houseid/waytype/YYYY-MM-DD/commandid
+            #   （uploadsrc 已含 pcaptype 子路径，如 /dev/shm/sess/pcap/0x04a1）
+            path_log = f"{base_path}/{houseid}/{waytype}/{curdate}/{command_id}"
+            spath_log = f"{uploadsrc}/{houseid}/{waytype}/{curdate}/{command_id}"
+        else:
+            # 其他扩展字段格式：暂用基础路径（如需扩展再按 c 字段分支）
+            path_log = base_path
+            spath_log = uploadsrc
+
+        # 按 path_log 去重：同一 path_log 只保留一份
+        if path_log in dedup_map:
+            continue
+        path_info = {
+            "darea": darea,
+            "commandId": command_id,
+            "waytype": waytype,
+            "uploadsrc": uploadsrc,
+            "uploaddst": uploaddst,
+            "uploadex_field": uploadex_field,
+            "ex_a": matched_rule.get("ex_a", "0"),
+            "ex_b": matched_rule.get("ex_b", "1"),
+            "ex_c": ex_c,
+            "ex_d": matched_rule.get("ex_d", "0"),
+            "ex_e": matched_rule.get("ex_e", "0"),
+            "compression": compression,
+            "uploadzippwd": uploadzippwd,
+            "path_log": path_log,
+            "spath_log": spath_log,
+        }
+        dedup_map[path_log] = path_info
+
+    pcap_upload_paths = list(dedup_map.values())
+    logger.info(f"[pcapdump_log 定制] 去重后上报路径共 {len(pcap_upload_paths)} 条：")
+    for p in pcap_upload_paths:
+        logger.info(f"  path_log={p['path_log']}, spath_log={p['spath_log']}, "
+                     f"uploadex_field={p['uploadex_field']}, compression={p['compression']}")
+    return pcap_upload_paths
+
+
+def _extract_pcap_flow_map(logserver, dpi_xsa, dpi_xdr, pcap_upload_info):
+    """[pcapdump_log 定制] 等待 pcap 生成和上报完成后，解压并提取五元组映射。
+
+    流程：
+    1. 等待 pcapdump.stat 确认 pcap 文件生成完毕
+    2. 等待 pcap 源路径文件数为 0 确认全部上报完成
+    3. 在 logserver 上解压 pcap 压缩文件到临时目录
+    4. 用 tcpdump -r 提取每个 pcap 文件的五元组
+    5. 构建 {五元组key: [pcap文件名列表]} 映射（去重）
+    6. 清理临时目录
+
+    Args:
+        logserver: SocketLinux 连接对象（logserver）
+        dpi_xsa: Dpi 连接对象（xsa）—— 用于检查 pcapdump.stat
+        dpi_xdr: Dpi 连接对象（xdr）—— 用于检查源路径上报完成
+        pcap_upload_info: _match_pcap_upload_path() 返回的去重后路径信息列表
+
+    Returns:
+        dict: 五元组 key -> pcap 文件名列表（去重）的映射
+    """
+    if not pcap_upload_info:
+        return {}
+
+    # 步骤 1：等待 pcap 生成完成
+    logger.info("[pcapdump_log 定制] 等待 pcap 文件生成完成")
+    cmd = "cat /dev/shm/xsa/pcapdump.stat|tail -n 1|awk '{print $10}'"
+    wait_until(dpi_xsa.cmd, "0\n", 2, 60, cmd)
+
+    # 步骤 2：等待上报完成
+    logger.info("[pcapdump_log 定制] 等待 pcap 文件上报完成")
+    for info in pcap_upload_info:
+        spath = info["spath_log"]
+        cmd = f"find {spath} -type f|wc -l"
+        wait_until(dpi_xdr.cmd, "0\n", step=2, timeout=120, args=cmd)
+
+    # 步骤 3：在 logserver 上解压 pcap 压缩文件
+    tmpdir = "/tmp/pcap_for_flow"
+    if logserver.isdir(tmpdir):
+        logserver.cmd("rm -rf %s" % tmpdir)
+    logserver.mkdir(dir=tmpdir)
+
+    for info in pcap_upload_info:
+        path_log = info["path_log"]
+        uploadex_field = info.get("uploadex_field")
+        compression = info.get("compression")
+        password = info.get("uploadzippwd")
+
+        if not logserver.isdir(path_log):
+            logger.warning(f"[pcapdump_log 定制] 上报路径不存在：{path_log}")
+            continue
+
+        # 列出文件：1|9 模式文件在子目录中，需要递归查找
+        if uploadex_field == "1|9":
+            cmd = "find . -type f"
+            response = logserver.cmd(args=cmd, cwd=path_log).strip().split("\n")
+            # find 输出是相对路径，去掉开头的 ./
+            response = [f.lstrip("./") for f in response if f.strip() and f != "."]
+        else:
+            response = logserver.cmd(args="ls -rt", cwd=path_log).strip().split()
+
+        if not response or response[0] == '':
+            logger.warning(f"[pcapdump_log 定制] 上报路径为空：{path_log}")
+            continue
+
+        for name in response:
+            if compression == "zip":
+                if password:
+                    cmd = f"unzip -oP {int(float(password))} {name} -d {tmpdir}"
+                else:
+                    cmd = f"unzip -o {name} -d {tmpdir}"
+            elif compression == "tar.gz":
+                cmd = f"tar -xzvf {name} -C {tmpdir}"
+            else:
+                # 无压缩，直接复制
+                cmd = f"cp -f {name} {tmpdir}"
+            logger.info(f"[pcapdump_log 定制] 解压: {cmd}")
+            logserver.cmd(args=cmd, cwd=path_log)
+
+    # 步骤 4：调用 logserver 端 extract_pcap_flow_five_tuples 提取方向化五元组
+    # 远端全包遍历 pcap（纯 struct 解析），按双向流分组并修正方向（TCP握手/HTTP），返回五元组列表
+    flow_list = logserver.extract_pcap_flow_five_tuples(tmpdir)
+
+    flow_map = {}
+    for flow in flow_list:
+        key = build_five_tuple_key(
+            flow.get("srcIp", ""),
+            flow.get("destIp", ""),
+            flow.get("srcPort", ""),
+            flow.get("destPort", ""),
+            flow.get("protoType", ""),
+        )
+        pcap_name = flow.get("pcap", "")
+        if key in flow_map:
+            if pcap_name not in flow_map[key]:
+                flow_map[key].append(pcap_name)
+        else:
+            flow_map[key] = [pcap_name]
+
+    # 步骤 5：清理临时目录
+    logserver.cmd("rm -rf %s" % tmpdir)
+
+    logger.info(f"[pcapdump_log 定制] 提取完成，共 {len(flow_map)} 条五元组映射")
+    for key, files in flow_map.items():
+        logger.info(f"  {key}: {files}")
+
+    return flow_map
+
+
 def log_key(p_excel: dict, sheets, path="用例", newpath=None,
-            session_id: str = None, log_strategy: str = LOG_STRATEGY):
+            session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None):
     """处理关键字日志测试。
 
     Args:
@@ -477,6 +743,24 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                 time.sleep(3)
                 logtype = "5"
 
+            # [pcapdump_log 定制] 收集用例信息，匹配上报路径，清空上报目录
+            # 仅当用例含 pcapList 字段时才走提取逻辑
+            pcap_flow_map = None
+            pcap_upload_info = None
+            if sheet_name == "pcapdump_log" and "act_pcapList" in heads:
+                case_info_list = _collect_pcapdump_case_info(cases)
+
+                uploadrule_raw = config.get(f"{sheet_name}_uploadrule", "").strip()
+                uploadrule_list = parse_uploadrule(uploadrule_raw)
+                pcap_upload_info = _match_pcap_upload_path(uploadrule_list, case_info_list, config, houseid)
+
+                # 清空 logserver 上报目录，防止历史数据干扰
+                for info in pcap_upload_info:
+                    path_log_pcap = info["path_log"]
+                    if logserver.isdir(path_log_pcap):
+                        logger.info(f"[pcapdump_log 定制] 清空上报目录：{path_log_pcap}")
+                        logserver.cmd(f"find {path_log_pcap} -type f -exec rm -f {{}} \\;")
+
             # 提取关联的关键字
             keynames = config[sheet_name + "_keyname"].split(",")
             keyname2keyvalue = dict(zip(keynames, config[sheet_name + "_keyvalue"].split(",")))
@@ -621,6 +905,11 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
             # 记录结束时间
             time_e = int(dpi_xsa.cmd('date +%s').strip())
             logger.info(f"结束时间：{gettime(4)}")
+
+            # [pcapdump_log 定制] 从 pcap 压缩文件提取五元组映射
+            if sheet_name == "pcapdump_log" and pcap_upload_info:
+                pcap_flow_map = _extract_pcap_flow_map(logserver, dpi_xsa, dpi_xdr, pcap_upload_info)
+                logger.info(f"[pcapdump_log 定制] pcap_flow_map 共 {len(pcap_flow_map)} 条五元组映射")
 
             # 提取日志内容
             act_log_dict = dict()
@@ -879,6 +1168,23 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                 if config.get(f"{sheet_name}_reportrule", None) and not config.get(f"{sheet_name}_ispc", None):
                     exp_log_list = list(map(lambda x: {list(x.keys())[0]: json.loads(list(x.values())[0])}, exp_log_list))
 
+                # [pcapdump_log 定制] 动态注入 exp_pcapList
+                if sheet_name == "pcapdump_log" and pcap_flow_map is not None:
+                    for exp_log in exp_log_list:
+                        five_tuple_key = build_five_tuple_key(
+                            exp_log.get("exp_srcIp", ""),
+                            exp_log.get("exp_destIp", ""),
+                            exp_log.get("exp_srcPort", ""),
+                            exp_log.get("exp_destPort", ""),
+                            exp_log.get("exp_protocolType", "")
+                        )
+                        pcap_list = pcap_flow_map.get(five_tuple_key, None)
+                        if pcap_list is not None:
+                            exp_log["exp_pcapList"] = "|".join(pcap_list)
+                        else:
+                            mark.append(f"pcapList关联失败: 五元组[{five_tuple_key}]未在pcap文件中找到对应流")
+                            exp_log["exp_pcapList"] = ""
+
                 # 实际值
                 logger.info("实际值格式化")
                 if key in act_log_dict:
@@ -948,7 +1254,7 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                 mark_tmp.append(f"多出日志统计{len(act_log_dict)}条：{act_log_dict}")
 
             result_deal(
-                xls=path, sheet_index=sheet_name, result_list=result_list,
+                xls=shared_xls if shared_xls else path, sheet_index=sheet_name, result_list=result_list,
                 row=row_tmp, head2col=sheet_name2head2col[sheet_name],
                 mark=mark_tmp, only_write=False, newpath=newpath
             )

@@ -41,9 +41,12 @@ class Excel:
         """
         self.path = path
         self.is_open = self._is_open()
+        self._pending_writes = {}  # {sheet_index: [(rowx, colx, value_list, bkgcolor), ...]}
         self.app = xlwings.App(visible=False, add_book=False)
         self.app.display_alerts = False
         self.app.screen_updating = False
+        self.app.calculation = 'manual'
+        self.app.enable_events = False
         if os.path.exists(path):
             self.workbook = self.app.books.open(path)
         else:
@@ -266,7 +269,7 @@ class Excel:
                 if type(value[0]) != list:
                     location = f"{self.int2col_str(col1 + 1)}{row1 + 1}:{self.int2col_str(col1 + len(value))}{row1 + 1}"
                 else:
-                    location = f"{self.int2col_str(col1 + 1)}{row1 + 1}:{self.int2col_str(row1 + len(value[0]))}{col1 + len(value)}"
+                    location = f"{self.int2col_str(col1 + 1)}{row1 + 1}:{self.int2col_str(col1 + len(value[0]))}{row1 + len(value)}"
         data_range = self.workbook.sheets[sheet_index].range(location)
         data_range.value = value
         # Borders(9) 底部边框，LineStyle = 1 直线
@@ -293,11 +296,7 @@ class Excel:
             # self.workbook.sheets[sheet_index].range(location).api.Borders(12).Weight  = 3 # 设置边框粗细。
 
     def optimized_write(self, sheet_index, data, rowx=1, colx=0, bkgcolor=None, linestyle=1):
-        """
-        优化的Excel批量写入方法，支持高效写入大量数据。
-
-        此方法通过一次性读取整个sheet到内存、批量修改后再一次性写回，以提高性能。
-        特别优化了多次写入同一行的情况，确保数据一致性。
+        """优化的Excel批量写入方法，支持高效写入大量数据。
 
         参数:
             sheet_index: 工作表索引或名称
@@ -308,88 +307,139 @@ class Excel:
             linestyle: 边框样式
         """
         from collections import defaultdict
-        import time
 
-        # 1. 按行分组数据
+        # 按行分组数据
         row_data_map = defaultdict(list)
         for row, col, row_values in data:
             row_data_map[row].append((col, row_values))
-        
-        # 记录多次写入的行(用于debug)
-        multiple_writes = {row: len(cols) for row, cols in row_data_map.items() if len(cols) > 1}
-        
-        # 2. 读取整个sheet到内存
+
+        # 转换为 write_ops 格式，委托给 _read_modify_write
+        write_ops = []
+        for row, row_items in row_data_map.items():
+            row_items.sort(key=lambda x: x[0])
+            for col, values in row_items:
+                write_ops.append((row, col, values, bkgcolor))
+
+        self._read_modify_write(sheet_index, write_ops, rowx=rowx, colx=colx, linestyle=linestyle)
+
+    def write_batch(self, sheet_index, write_ops, linestyle=1):
+        """批量写入多个行段，仅对实际写入的单元格设置格式。
+
+        write_ops 被缓存到内存中，在 flush_writes() 或 save() 时一次性合并写入，
+        避免每个用例都读写整个 sheet。
+
+        Args:
+            sheet_index: sheet 索引或名称
+            write_ops: 写入操作列表 [(rowx, colx, value_list, bkgcolor), ...]
+            linestyle: 边框样式
+        """
+        if not write_ops:
+            return
+
+        if sheet_index not in self._pending_writes:
+            self._pending_writes[sheet_index] = []
+        self._pending_writes[sheet_index].extend(write_ops)
+
+    def flush_writes(self, linestyle=1):
+        """将所有缓存的写入操作一次性合并写入 Excel。
+
+        对每个 sheet 只执行一次读取-修改-写回，大幅减少 COM 调用次数。
+        """
+        if not self._pending_writes:
+            return
+
+        for sheet_index, all_ops in self._pending_writes.items():
+            if not all_ops:
+                continue
+            self._read_modify_write(sheet_index, all_ops, rowx=0, colx=0, linestyle=linestyle)
+
+        self._pending_writes.clear()
+
+    def _read_modify_write(self, sheet_index, write_ops, rowx=0, colx=0, linestyle=1):
+        """核心写入方法：读取 sheet 到内存，修改值，一次性写回并设置格式。
+
+        Args:
+            sheet_index: sheet 索引或名称
+            write_ops: 写入操作列表 [(rowx, colx, value_list, bkgcolor), ...]
+            rowx: 写回起始行偏移（0 表示从 A1 写回）
+            colx: 写回起始列偏移（0 表示从 A 列写回）
+            linestyle: 边框样式
+        """
+        # 读取整个 sheet 到内存
         existing_data = self.workbook.sheets[sheet_index].used_range.value
-        
-        # 处理空sheet的情况
         if existing_data is None:
             existing_data = [[]]
-            
-        # 确保existing_data是二维列表
         if isinstance(existing_data, str):
             existing_data = [[existing_data]]
         elif isinstance(existing_data, list) and (not existing_data or not isinstance(existing_data[0], list)):
-            if not existing_data:
-                existing_data = [[]]
-            else:
-                existing_data = [existing_data]
-        
-        # 3. 计算需要的最大行列数
-        max_rows = max(
-            len(existing_data),
-            max(row_data_map.keys()) + 1 if row_data_map else 0
-        )
-        
-        # 计算每行所需的最大列数
-        max_cols = max(
-            max(len(row) for row in existing_data) if existing_data and existing_data[0] else 0,
-            max(
-                max(col + len(values) for col, values in row_items) 
-                for row_items in row_data_map.values()
-            ) if row_data_map else 0
-        )
-        
-        # 4. 扩展现有数据到需要的大小
-        # 扩展行
-        while len(existing_data) < max_rows:
-            existing_data.append([])
-        
-        # 扩展列
-        for i, row in enumerate(existing_data):
-            if len(row) < max_cols:
-                row.extend([None] * (max_cols - len(row)))
-        
-        # 5. 在内存中修改数据 - 关键优化部分
-        for row, row_items in row_data_map.items():
-            # 按列排序，从左到右处理，避免覆盖
-            row_items.sort(key=lambda x: x[0])
-            
-            # 创建基于现有数据的合并行
-            merged_row = existing_data[row].copy()
-            
-            # 按顺序应用每个写入操作
-            for col, values in row_items:
-                # 确保不会越界
-                end_col = min(col + len(values), len(merged_row))
-                # 更新现有范围内的值
-                merged_row[col:end_col] = values[:end_col-col]
-                # 如果需要添加更多列
-                if col + len(values) > len(merged_row):
-                    merged_row.extend(values[end_col-col:])
-            
-            # 更新回原数据
-            existing_data[row] = merged_row
-        
-        # 6. 一次性写回Excel
+            existing_data = [existing_data] if existing_data else [[]]
+
+        max_col = max((len(r) for r in existing_data), default=0) if existing_data else 0
+
+        # 在内存中修改值
+        for r, c, values, _bkgcolor in write_ops:
+            while len(existing_data) <= r:
+                existing_data.append([])
+            row = existing_data[r]
+            while len(row) < c + len(values):
+                row.append(None)
+            for i, v in enumerate(values):
+                row[c + i] = v
+            max_col = max(max_col, c + len(values))
+
+        # 统一列宽
+        for row in existing_data:
+            while len(row) < max_col:
+                row.append(None)
+
+        # 一次性写回
         start_cell = f"{self.int2col_str(colx + 1)}{rowx + 1}"
-        end_cell = f"{self.int2col_str(max_cols)}{max_rows}"
-        location = f"{start_cell}:{end_cell}"
-        
-        data_range = self.workbook.sheets[sheet_index].range(location)
+        end_cell = f"{self.int2col_str(max_col)}{len(existing_data)}"
+        data_range = self.workbook.sheets[sheet_index].range(f"{start_cell}:{end_cell}")
         data_range.value = existing_data[rowx:]
-        data_range.color = bkgcolor
-        for i in range(7, 13):
-            data_range.api.Borders(i).LineStyle = linestyle
+
+        # 按颜色分组，仅对写入的单元格设置格式
+        color_groups = {}
+        for r, c, values, bkgcolor in write_ops:
+            if bkgcolor is not None:
+                key = bkgcolor
+                if key not in color_groups:
+                    color_groups[key] = []
+                color_groups[key].append((r, c, len(values)))
+
+        for bkgcolor, segments in color_groups.items():
+            merged = self._merge_segments_to_ranges(segments)
+            for (r, c, num_cols) in merged:
+                location = f"{self.int2col_str(c + 1)}{r + 1}:{self.int2col_str(c + num_cols)}{r + 1}"
+                rng = self.workbook.sheets[sheet_index].range(location)
+                rng.color = bkgcolor
+                for i in range(7, 13):
+                    rng.api.Borders(i).LineStyle = linestyle
+
+    def _merge_segments_to_ranges(self, segments):
+        """合并同行连续段，减少格式化 COM 调用次数。
+
+        Args:
+            segments: [(rowx, colx, num_cols), ...]
+
+        Returns:
+            合并后的 [(rowx, colx, num_cols), ...]
+        """
+        if not segments:
+            return []
+        segments = sorted(segments)
+        merged = []
+        cur_row, cur_col, cur_end = segments[0]
+        cur_end = cur_col + cur_end
+        for rowx, colx, num_cols in segments[1:]:
+            end = colx + num_cols
+            if rowx == cur_row and colx <= cur_end:
+                cur_end = max(cur_end, end)
+            else:
+                merged.append((cur_row, cur_col, cur_end - cur_col))
+                cur_row, cur_col, cur_end = rowx, colx, end
+        merged.append((cur_row, cur_col, cur_end - cur_col))
+        return merged
 
     def list_rstrip(self, mylist: list, flags=(None,)):
         for i in range(len(mylist) - 1, -1, -1):
@@ -408,6 +458,9 @@ class Excel:
 
     def close(self):
         try:
+            if hasattr(self, 'app'):
+                self.app.calculation = 'automatic'
+                self.app.enable_events = True
             if hasattr(self, 'workbook'):
                 self.workbook.close()
             if hasattr(self, 'app'):
@@ -416,6 +469,7 @@ class Excel:
             pass
 
     def save(self, path=None):
+        self.flush_writes()
         if not path:
             path = self.path
         self.workbook.save(path)

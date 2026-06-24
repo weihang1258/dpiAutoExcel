@@ -47,7 +47,7 @@ import device.dpi as dpi_module
 import core.result as result_module
 
 
-def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用例", newpath=None, session_id: str = None, log_strategy: str = LOG_STRATEGY):
+def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用例", newpath=None, session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None):
     """处理活跃日志测试。
 
     Args:
@@ -577,7 +577,7 @@ def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用�
             mark_tmp.append(f"多出日志统计{len(act_log_dict)}条：{act_log_dict}")
 
         result_deal(
-            xls=path, sheet_index=sheet_name, result_list=result_list,
+            xls=shared_xls if shared_xls else path, sheet_index=sheet_name, result_list=result_list,
             row=1, head2col=sheet_name2head2col[sheet_name],
             mark=mark_tmp, only_write=False, newpath=newpath
         )

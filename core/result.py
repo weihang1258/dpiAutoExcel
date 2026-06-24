@@ -16,28 +16,61 @@ from io_handler.excel import Excel
 logger = setup_logging(log_file_path="log/result.log", logger_name="result")
 
 
+def _build_write_ops(rowx_colx2value, bkgcolor):
+    """将按行分组的列值字典转换为 write_ops 列表，合并连续列段。
+
+    Args:
+        rowx_colx2value: {rowx: {colx: value, ...}, ...}
+        bkgcolor: 背景色 RGB 元组
+
+    Returns:
+        list: [(rowx, colx, value_list, bkgcolor), ...]
+    """
+    write_ops = []
+    for rowx, tmp in rowx_colx2value.items():
+        tmp = sorted(tmp.items(), key=lambda x: x[0])
+        tmp_col = tmp[0][0]
+        tmp_value = list()
+        for i in range(len(tmp)):
+            colx, value = tmp[i]
+            if i == 0:
+                tmp_value.append(value)
+            else:
+                if colx - tmp[i - 1][0] == 1:
+                    tmp_value.append(value)
+                elif colx - tmp[i - 1][0] == 0:
+                    tmp_value[-1] = value
+                else:
+                    write_ops.append((rowx, tmp_col, tmp_value, bkgcolor))
+                    tmp_col = colx
+                    tmp_value = [value]
+        write_ops.append((rowx, tmp_col, tmp_value, bkgcolor))
+    return write_ops
+
+
 def result_deal(xls, sheet_index: str, result_list, row: int, head2col: dict, mark: list, only_write=False, isquit=True,
                newpath=None):
     """将测试结果写入 Excel，支持去重和颜色标记。
 
     Args:
-        xls: Excel 对象或路径
+        xls: Excel 对象或路径（字符串时自动创建/关闭 Excel 实例）
         sheet_index: sheet 名称
         result_list: 结果列表 [(row, col, value, bkgcolor), ...]
         row: 行号
         head2col: 表头到列的映射
         mark: 备注列表
         only_write: 是否只写入
-        isquit: 是否关闭保存
+        isquit: 是否关闭保存（仅当 xls 为字符串路径时有效）
         newpath: 新路径
 
     Returns:
         str: 保存的文件路径
     """
-    # logger.info([xls, sheet_index, result_list, row, head2col, mark, only_write, isquit, newpath])
-    logger.info("结果准备写入excel")
+    # 向后兼容：字符串路径时创建 Excel 实例，写入后保存关闭
+    should_close = False
     if type(xls) == str:
         xls = Excel(xls)
+        should_close = True
 
     if not only_write:
         mark = list(map(lambda x: str(x), mark))
@@ -72,83 +105,24 @@ def result_deal(xls, sheet_index: str, result_list, row: int, head2col: dict, ma
             rowx_colx2value[rowx] = {colx: value}
 
         # 提取每行要录入红色的全部value
-        if bkgcolor == (255, 0, 0) and rowx in rowx_colx_red2value:
-            rowx_colx_red2value[rowx][colx] = value
-        elif bkgcolor == (255, 0, 0) and rowx not in rowx_colx_red2value:
-            rowx_colx_red2value[rowx] = {colx: value}
-        else:
-            pass
-
-    logger.info("非标红数据写入excel")
-    rowx_colx2valuelist = list()
-    for rowx, tmp in rowx_colx2value.items():
-        tmp = sorted(tmp.items(), key=lambda x: x[0])
-        tmp_col = tmp[0][0]
-        tmp_value = list()
-        for i in range(len(tmp)):
-            colx, value = tmp[i]
-            if i == 0:
-                tmp_value.append(value)
+        if bkgcolor == (255, 0, 0):
+            if rowx in rowx_colx_red2value:
+                rowx_colx_red2value[rowx][colx] = value
             else:
-                if colx - tmp[i - 1][0] == 1:
-                    tmp_value.append(value)
-                elif colx - tmp[i - 1][0] == 0:
-                    tmp_value[-1] = value
-                else:
-                    rowx_colx2valuelist.append((rowx, tmp_col, tmp_value))
-                    tmp_col = colx
-                    tmp_value = [value]
-        rowx_colx2valuelist.append((rowx, tmp_col, tmp_value))
+                rowx_colx_red2value[rowx] = {colx: value}
 
-    # 全量写入，先从sheet复制数据并修改再写入
-    if len(list(set(map(lambda x: x[0], rowx_colx2valuelist)))) > 1:
-        xls.optimized_write(sheet_index=sheet_index, data=rowx_colx2valuelist, rowx=1, colx=0, bkgcolor=(255, 255, 255))
-    else:
-        for rowx, colx, row_values in rowx_colx2valuelist:
-            xls.write_row_values(sheet_index=sheet_index, rowx=rowx, colx=colx, value=row_values, bkgcolor=(255, 255, 255))
-
-        for rowx, tmp in rowx_colx2value.items():
-            row_values = list()
-            colx_prefix = None
-            colx_first = None
-            for colx, value in sorted(tmp.items(), key=lambda x: x[0]):
-                colx_first = colx_first if colx_first else colx
-                if (not colx_prefix) or (colx_prefix and colx_prefix + 1 == colx):
-                    row_values.append(value)
-                else:
-                    xls.write_row_values(sheet_index=sheet_index, rowx=rowx, colx=colx_first, value=row_values,
-                                         bkgcolor=(255, 255, 255))
-                    row_values = [value]
-                    colx_first = colx
-                colx_prefix = colx
-            xls.write_row_values(sheet_index=sheet_index, rowx=rowx, colx=colx_first, value=row_values,
-                                 bkgcolor=(255, 255, 255))
+    # 收集所有写入操作到 write_ops，统一批量写入
+    logger.info("非标红数据写入excel")
+    write_ops = _build_write_ops(rowx_colx2value, (255, 255, 255))
 
     logger.info("标红数据写入excel")
-    rowx_colx_red2valuelist = list()
-    for rowx, tmp in rowx_colx_red2value.items():
-        tmp = sorted(tmp.items(), key=lambda x: x[0])
-        tmp_col = tmp[0][0]
-        tmp_value = list()
-        for i in range(len(tmp)):
-            colx, value = tmp[i]
-            if i == 0:
-                tmp_value.append(value)
-            else:
-                if colx - tmp[i - 1][0] == 1:
-                    tmp_value.append(value)
-                elif colx - tmp[i - 1][0] == 0:
-                    tmp_value[-1] = value
-                else:
-                    rowx_colx_red2valuelist.append((rowx, tmp_col, tmp_value))
-                    tmp_col = colx
-                    tmp_value = [value]
-        rowx_colx_red2valuelist.append((rowx, tmp_col, tmp_value))
+    write_ops.extend(_build_write_ops(rowx_colx_red2value, (255, 0, 0)))
 
-    for rowx, colx, row_values in rowx_colx_red2valuelist:
-        xls.write_row_values(sheet_index=sheet_index, rowx=rowx, colx=colx, value=row_values, bkgcolor=(255, 0, 0))
+    # 统一批量写入
+    xls.write_batch(sheet_index=sheet_index, write_ops=write_ops)
 
-    if isquit:
+    # 仅在字符串路径模式下保存关闭（向后兼容）
+    if should_close and isquit:
         if newpath:
             path_save = newpath
         elif xls.is_open:

@@ -46,7 +46,7 @@ import device.dpi as dpi_module
 import core.result as result_module
 
 
-def eu_policy(p_excel: dict, sheets=("eu_policy",), path="用例", newpath=None, session_id: str = None, log_strategy: str = LOG_STRATEGY):
+def eu_policy(p_excel: dict, sheets=("eu_policy",), path="用例", newpath=None, session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None):
     """处理 EU 策略测试。
 
     Args:
@@ -611,7 +611,7 @@ def eu_policy(p_excel: dict, sheets=("eu_policy",), path="用例", newpath=None,
             # 写结果到excel
             logger.info(tmp_list)
             result_deal(
-                xls=path, sheet_index=sheet_name, result_list=tmp_list,
+                xls=shared_xls if shared_xls else path, sheet_index=sheet_name, result_list=tmp_list,
                 row=case[0]["row"], head2col=sheet_name2head2col[sheet_name],
                 mark=mark, only_write=True, newpath=newpath
             )

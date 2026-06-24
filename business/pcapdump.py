@@ -48,7 +48,7 @@ import core.result as result_module
 LOG_STRATEGY = "by_case"
 
 
-def pcapdump(p_excel: dict, sheets=("pcapdump",), path="用例", newpath=None, session_id: str = None, log_strategy: str = LOG_STRATEGY):
+def pcapdump(p_excel: dict, sheets=("pcapdump",), path="用例", newpath=None, session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None):
     """处理 pcapdump 测试。
 
     Args:
@@ -326,7 +326,7 @@ def pcapdump(p_excel: dict, sheets=("pcapdump",), path="用例", newpath=None, s
                 cmd = "cat /dev/shm/xsa/pcapdump.stat|tail -n 1|awk '{print $10}'"
                 logger.info(cmd)
                 if not wait_until(dpi.cmd, expect_value="0\n", step=2, timeout=pcapdump_sec * 2, args=cmd):
-                    result_deal(path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name],
+                    result_deal(shared_xls if shared_xls else path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name],
                                 [f"流超时后等待{pcapdump_sec * 2}s后，pcapdump.stat显示文件还没有关闭！"], newpath=newpath)
                     continue
 
@@ -430,7 +430,7 @@ def pcapdump(p_excel: dict, sheets=("pcapdump",), path="用例", newpath=None, s
 
                 # 写结果到excel
                 logger.info([result_list, mark])
-                result_deal(path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name], mark, newpath=newpath)
+                result_deal(shared_xls if shared_xls else path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name], mark, newpath=newpath)
 
                 # 清空策略
                 dpi.marex_policy_update(policy=[], path=action2policyfile[action])
@@ -438,7 +438,7 @@ def pcapdump(p_excel: dict, sheets=("pcapdump",), path="用例", newpath=None, s
 
             except Exception as e:
                 logger.info(e)
-                result_deal(path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name], [str(e)], newpath=newpath)
+                result_deal(shared_xls if shared_xls else path, sheet_name, result_list, case[0]["row"], sheet_name2head2col[sheet_name], [str(e)], newpath=newpath)
 
     # ==================== 清理 DynamicFileHandler ====================
     dynamic_handler.close()

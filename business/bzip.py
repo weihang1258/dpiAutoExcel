@@ -56,7 +56,7 @@ import core.result as result_module
 
 
 def bzip(p_excel: dict, sheets, path="用例", newpath=None,
-         session_id: str = None, log_strategy: str = LOG_STRATEGY):
+         session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None):
     """处理 BZIP 批量压缩日志测试。
 
     Args:
@@ -858,7 +858,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                 counter += 1
 
             result_deal(
-                xls=path, sheet_index=sheet_name, result_list=result_list,
+                xls=shared_xls if shared_xls else path, sheet_index=sheet_name, result_list=result_list,
                 row=1, head2col=sheet_name2head2col[sheet_name],
                 mark=[], only_write=False, newpath=newpath
             )

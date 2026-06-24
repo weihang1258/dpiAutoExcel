@@ -908,7 +908,7 @@ def dpi_install(
     return result
 
 
-def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", newpath: str = None, versions_json: str = None, mod_switch_version: str = "idc31", session_id: str = None, log_strategy: str = LOG_STRATEGY) -> None:
+def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", newpath: str = None, versions_json: str = None, mod_switch_version: str = "idc31", session_id: str = None, log_strategy: str = LOG_STRATEGY, shared_xls=None) -> None:
     """
     基于 Excel 用例执行批量安装/升级测试
 
@@ -1176,7 +1176,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                 logger.error(f"✗ 无法获取目标版本：{e}")
                                 mark.append(f"无法获取目标版本：{str(e)}")
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1190,7 +1190,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                             logger.error("✗ 无法确定版本分类：dpimode_s 和 dpimode_d 都为空")
                             mark.append("无法确定版本分类：dpimode_s 和 dpimode_d 都为空")
                             result_deal(
-                                xls=path,
+                                xls=shared_xls if shared_xls else path,
                                 sheet_index=sheet_name,
                                 result_list=tmp_list,
                                 row=case["row"] + i,
@@ -1215,7 +1215,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                 logger.error(f"✗ 无法获取目标版本：{e}")
                                 mark.append(f"无法获取目标版本：{str(e)}")
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1229,7 +1229,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                             logger.error("✗ 无法确定版本分类：dpimode_d 和 dpimode_s 都为空")
                             mark.append("无法确定版本分类：dpimode_d 和 dpimode_s 都为空")
                             result_deal(
-                                xls=path,
+                                xls=shared_xls if shared_xls else path,
                                 sheet_index=sheet_name,
                                 result_list=tmp_list,
                                 row=case["row"] + i,
@@ -1327,7 +1327,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
 
                         # 写入结果到 Excel
                         result_deal(
-                            xls=path,
+                            xls=shared_xls if shared_xls else path,
                             sheet_index=sheet_name,
                             result_list=tmp_list,
                             row=case["row"] + i,
@@ -1452,7 +1452,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                 logger.error(f"✗ 版本 {dpiversion_s} 模式切换失败")
 
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1485,7 +1485,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                     logger.warning("⚠ 无法通过已有安装包解决，跳过当前用例")
                                     mark.append(f"获取 FTP 路径失败：{str(e)}")
                                     result_deal(
-                                        xls=path,
+                                        xls=shared_xls if shared_xls else path,
                                         sheet_index=sheet_name,
                                         result_list=tmp_list,
                                         row=case["row"] + i,
@@ -1503,7 +1503,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                 logger.error(f"✗ 无法获取版本 {dpiversion_s} 的安装路径")
                                 mark.append(f"无法获取安装路径")
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1535,7 +1535,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                             if not response:
                                 mark.append("安装失败")
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1573,7 +1573,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                 logger.error(f"✗ 版本 {dpiversion_d} 模式切换失败")
 
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1648,7 +1648,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                                 logger.error(f"✗ 版本 {dpiversion_d} 升级失败")
 
                                 result_deal(
-                                    xls=path,
+                                    xls=shared_xls if shared_xls else path,
                                     sheet_index=sheet_name,
                                     result_list=tmp_list,
                                     row=case["row"] + i,
@@ -1664,7 +1664,7 @@ def install(p_excel: dict, sheets: tuple = ("install",), path: str = "用例", n
                     # ==================== 写入最终结果 ====================
                     logger.info(f"✓ 用例执行完成：{case_name}")
                     result_deal(
-                        xls=path,
+                        xls=shared_xls if shared_xls else path,
                         sheet_index=sheet_name,
                         result_list=tmp_list,
                         row=case["row"] + i,
