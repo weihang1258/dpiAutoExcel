@@ -652,7 +652,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
                             for key, value in res_tmp.items():
                                 exp_log = dict(zip(exp_heads,
-                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), LOGTYPE2NUM.get(logfiletype, logfiletype), name,
+                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), str(LOGTYPE2NUM.get(logfiletype, logfiletype)), name,
                                                                                            gettime(4)]))
                                 logger.info(exp_log)
                                 exp_log_list.append(exp_log)
@@ -702,7 +702,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                                     res_tmp[key] += 1
                             for key, value in res_tmp.items():
                                 exp_log = dict(zip(exp_heads,
-                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), LOGTYPE2NUM.get(logfiletype, logfiletype), name,
+                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), str(LOGTYPE2NUM.get(logfiletype, logfiletype)), name,
                                                                                            gettime(4)]))
                                 logger.info(exp_log)
                                 exp_log_list.append(exp_log)
@@ -730,7 +730,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                         raise RuntimeError(f"策略id：{key[0]}不存在")
 
                     exp_log = dict(zip(exp_heads,
-                                       [deviceId.rjust(6, "0")] + list(key) + [str(value), LOGTYPE2NUM.get(logfiletype, logfiletype), "socket",
+                                       [deviceId.rjust(6, "0")] + list(key) + [str(value), str(LOGTYPE2NUM.get(logfiletype, logfiletype)), "socket",
                                                                                gettime(4)]))
                     logger.info(exp_log)
                     exp_log_list.append(exp_log)
@@ -823,14 +823,15 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                     key_tmp.insert(8, key2time.get(key))
                     act_log_list.append(dict(zip(act_heads, key_tmp)))
 
-                if config.get(f"{sheet_name}_sort_flag", None):
-                    act_sortheads = list(map(lambda x: "act" + x[3:], config.get(f"{sheet_name}_sort_flag", None).split(",")))
+                sort_flag_val = config.get(f"{sheet_name}_sort_flag", None)
+                if sort_flag_val:
+                    act_sortheads = list(map(lambda x: "act" + x[3:], sort_flag_val.split(",")))
                     act_log_list.sort(key=lambda x: [x[i] for i in act_sortheads])
 
                 # 预期值
                 logger.info("预期值格式化")
-                if config.get(f"{sheet_name}_sort_flag", None):
-                    exp_sortheads = list(map(lambda x: "exp" + x[3:], config.get(f"{sheet_name}_sort_flag", None).split(",")))
+                if sort_flag_val:
+                    exp_sortheads = list(map(lambda x: "exp" + x[3:], sort_flag_val.split(",")))
                     exp_log_list.sort(key=lambda x: [x[i] for i in exp_sortheads])
 
                 # 预期值写入case
