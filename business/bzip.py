@@ -729,9 +729,9 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
             dpath_log = bzip_log_write_path.rstrip("/") + "/" + gettime(7)
 
             # 等待 ok 文件出现（确认 txt 文件写入完成）
-            logger.info("等待 ok 文件生成:超时时间%ss" % bzip_count_time)
-            wait_until(dpi_xsa.cmd, expect_value="1\n", step=2, timeout=bzip_count_time,
-                       args="ls {}/*.ok 2>/dev/null | wc -l".format(dpath_log))
+            logger.info("等待 ok 文件生成:超时时间%ss" % (bzip_count_time * 2))
+            wait_not_until(dpi_xsa.cmd, expect_value="0\n", step=2, timeout=bzip_count_time * 2,
+                           args="ls {}/*.ok 2>/dev/null | wc -l".format(dpath_log))
 
             # 通过 ok 文件名确定已完成的 txt 文件
             cmd = "ls *.ok"
@@ -743,7 +743,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                 log_lines = []
                 # 对每个 ok 文件，去掉 .ok 后缀得到 txt 文件名
                 for ok_name in response_ok.split():
-                    txt_name = ok_name.rsplit(".ok", 1)[0]
+                    txt_name = ok_name.replace(".ok", ".txt")
                     content = dpi_xsa.getfo(remotepath=dpath_log.rstrip("/") + "/" + txt_name).read().decode(
                         "utf-8").strip().split("\n")
                     if config[sheet_name + "_exist_head"]:
