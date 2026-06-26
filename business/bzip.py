@@ -45,6 +45,15 @@ from device.dpi_constants import (
 
 logger = setup_logging(log_file_path="log/bzip.log", logger_name="bzip")
 
+LOGTYPE2NUM = {
+    "monitor": 4, "ismonitor_pc": 4, "monitor_pc": 4,
+    "filter": 5, "isfilter_pc": 5, "filter_pc": 5,
+    "mirrorvlan_is": 11, "mirrorvlan_ds": 11, "mirrorvlan_ns": 11,
+    "mirrorlog_pc": 11, "mirrorvlan_is_pc": 11, "mirrorvlan_ds_pc": 11, "mirrorvlan_ns_pc": 11,
+    "pcapdump_is": 11, "pcapdump_ds": 11, "pcapdump_ns": 11,
+    "pcapdumplog_pc": 11, "pcapdump_is_pc": 11, "pcapdump_ds_pc": 11, "pcapdump_ns_pc": 11,
+}
+
 # 日志策略：by_case=按用例拆分，by_sheet=按 sheet 拆分
 LOG_STRATEGY = "by_sheet"
 
@@ -530,9 +539,12 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                 wait_until(logserver.cmd, '0\n', step=1, timeout=timeout_flow * 2, args=cmd)
 
             logger.info("预期值提取开始")
-            # 从日志服务器提取预期值
+            # 从日志服务器提取预期值（mirrorvlan 不提取预期值，只统计实际值）
             path_log_tmp = list()
             for logtype, dpath_logs in logtype2dpath.items():
+                if logtype.startswith("mirrorvlan") or logtype == "mirrorlog_pc":
+                    logger.info(f"跳过 mirrorvlan 类型预期值提取：{logtype}")
+                    continue
                 # 按目录处理
                 # 提取commandid对应的序列号
                 commandidseq = 0
@@ -640,7 +652,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
                             for key, value in res_tmp.items():
                                 exp_log = dict(zip(exp_heads,
-                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), logfiletype, name,
+                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), LOGTYPE2NUM.get(logfiletype, logfiletype), name,
                                                                                            gettime(4)]))
                                 logger.info(exp_log)
                                 exp_log_list.append(exp_log)
@@ -690,7 +702,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                                     res_tmp[key] += 1
                             for key, value in res_tmp.items():
                                 exp_log = dict(zip(exp_heads,
-                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), logfiletype, name,
+                                                   [deviceId.rjust(6, "0")] + list(key) + [str(value), LOGTYPE2NUM.get(logfiletype, logfiletype), name,
                                                                                            gettime(4)]))
                                 logger.info(exp_log)
                                 exp_log_list.append(exp_log)
@@ -718,7 +730,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                         raise RuntimeError(f"策略id：{key[0]}不存在")
 
                     exp_log = dict(zip(exp_heads,
-                                       [deviceId.rjust(6, "0")] + list(key) + [str(value), logfiletype, "socket",
+                                       [deviceId.rjust(6, "0")] + list(key) + [str(value), LOGTYPE2NUM.get(logfiletype, logfiletype), "socket",
                                                                                gettime(4)]))
                     logger.info(exp_log)
                     exp_log_list.append(exp_log)
@@ -778,13 +790,15 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
                 # 实际值
                 logger.info("实际值格式化")
-                # 针对socket日志进行融合
+                # 按 (devid, CommandId, srcIp, destIp, destPort, type, filename) 聚合累加 cnt
                 key2cnt = dict()
+                key2time = dict()
                 time_tmp = None
                 for i in range(len(act_log_list) - 1, -1, -1):
                     act_log = act_log_list[i]
+                    act_log_list.pop(i)
+                    # socket 日志额外处理时间校验
                     if act_log["act_filename"] == "socket":
-                        act_log_list.pop(i)
                         time_act = datetime.datetime.strptime(act_log["act_time_time"], "%Y-%m-%d %H:%M:%S").timestamp()
                         if time_s <= time_act <= time_e:
                             if time_tmp is None:
@@ -792,20 +806,21 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                         else:
                             mark.append(
                                 f"socket日志中的实际值时间[{time_act}]不在测试周期范围内，请检查目录文件：{bzip_log_write_path}")
-                        key = "\t".join(
-                            [act_log["act_devid"], act_log["act_CommandId"], act_log["act_srcIp"],
-                             act_log["act_destIp"], act_log["act_destPort"], act_log["act_type"],
-                             act_log["act_filename"]])
-                        cnt = act_log["act_cnt"]
-                        if key in key2cnt:
-                            key2cnt[key] += int(cnt)
-                        else:
-                            key2cnt[key] = int(cnt)
+                    key = "\t".join(
+                        [act_log["act_devid"], act_log["act_CommandId"], act_log["act_srcIp"],
+                         act_log["act_destIp"], act_log["act_destPort"], act_log["act_type"],
+                         act_log["act_filename"]])
+                    cnt = act_log["act_cnt"]
+                    if key in key2cnt:
+                        key2cnt[key] += int(cnt)
+                    else:
+                        key2cnt[key] = int(cnt)
+                        key2time[key] = time_tmp if act_log["act_filename"] == "socket" else act_log["act_time_time"]
 
                 for key, cnt in key2cnt.items():
                     key_tmp = copy.deepcopy(key.split("\t"))
                     key_tmp.insert(5, str(cnt))
-                    key_tmp.insert(8, time_tmp)
+                    key_tmp.insert(8, key2time.get(key))
                     act_log_list.append(dict(zip(act_heads, key_tmp)))
 
                 if config.get(f"{sheet_name}_sort_flag", None):
