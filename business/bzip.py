@@ -184,6 +184,12 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
             bzip_count_time = xdrtxtlog.get("bzip_count_time", 60)
             bzip_log_write_path = xdrtxtlog.get("bzip_log_write_path", "/opt/dpi/xdrtxtlog")
 
+            # 杀死采集进程和采集保护进程，注释 crontab 定时启动项，避免干扰 bzip 日志生成
+            logger.info("注释 crontab 中 aop_client.sh 启动项")
+            dpi_xsa.cmd(r"sed -i 's/^\([^#].*aop_client\.sh\)/#\1/' /etc/crontab")
+            logger.info("杀死采集保护进程(aop_client.sh)和采集进程(client_collect.py)")
+            dpi_xsa.cmd(r"ps -ef | grep -E 'aop_client\.sh|client_collect\.py' | grep -v grep | awk '{print $2}' | xargs -r kill -9")
+
             # 等待流超时
             logger.info("等待流超时(%s ms)" % (timeout_flow * 2))
             dpi_xsa.wait_flow_timeout(timeout=timeout_flow / 1000 * 2)
@@ -610,24 +616,23 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                                     if dpimode == "com_cmcc_is":
                                         sip = fields[5]
                                         dip = fields[6]
+                                        dport = fields[8]
                                     elif dpimode in ("com_cucc_isbns", "com_ctcc_isbns"):
                                         sip = fields[3]
                                         dip = fields[4]
+                                        dport = fields[6]
                                     else:
                                         raise RuntimeError("不支持的dpi模式：%s" % dpimode)
                                 elif logtype in ("monitor", "filter"):
                                     sip = fields[4]
                                     dip = fields[6]
+                                    dport = fields[7]
                                 else:
                                     raise RuntimeError("不支持的日志类型（sheet页签名称）：%s" % logtype)
 
-                                if ipsegs_set.contains(sip):
-                                    ip = sip
-                                elif ipsegs_set.contains(dip):
-                                    ip = dip
-                                else:
+                                if not ipsegs_set.contains(sip) and not ipsegs_set.contains(dip):
                                     continue
-                                key = (commandid, ip)
+                                key = (commandid, sip, dip, dport)
                                 if key not in res_tmp:
                                     res_tmp[key] = 1
                                 else:
@@ -675,13 +680,10 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                                         raise RuntimeError(f"策略id：{commandid}不存在")
                                 sip = content_dict[config[f"{logtype}_log_cyclefield"]]["srcIp"]
                                 dip = content_dict[config[f"{logtype}_log_cyclefield"]]["destIp"]
-                                if ipsegs_set.contains(sip):
-                                    ip = sip
-                                elif ipsegs_set.contains(dip):
-                                    ip = dip
-                                else:
+                                dport = content_dict[config[f"{logtype}_log_cyclefield"]]["destPort"]
+                                if not ipsegs_set.contains(sip) and not ipsegs_set.contains(dip):
                                     continue
-                                key = (commandid, ip)
+                                key = (commandid, sip, dip, dport)
                                 if key not in res_tmp:
                                     res_tmp[key] = 1
                                 else:
@@ -702,13 +704,10 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                     commandid = log[config[f"monitor_keyvalue"]]
                     sip = log["s_ip"]
                     dip = log["d_ip"]
-                    if ipsegs_set.contains(sip):
-                        ip = sip
-                    elif ipsegs_set.contains(dip):
-                        ip = dip
-                    else:
+                    dport = log["d_port"]
+                    if not ipsegs_set.contains(sip) and not ipsegs_set.contains(dip):
                         continue
-                    key = (commandid, ip)
+                    key = (commandid, sip, dip, dport)
                     if key not in res_tmp:
                         res_tmp[key] = 1
                     else:
@@ -728,21 +727,24 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
             act_log_list = list()
             logger.info("提取bzip日志内容")
             dpath_log = bzip_log_write_path.rstrip("/") + "/" + gettime(7)
-            wait_until(dpi_xsa.cmd, expect_value="0\n", step=2, timeout=bzip_count_time * 2,
-                       args="sudo expr $(find {} -type f | wc -l) % 2".format(dpath_log))
-            logfilecount_e = dpi_xsa.cmd(args="ls|wc -l", cwd=dpath_log)
-            logger.info([bzip_count_time, "结束时日志文件数量：", logfilecount_e])
 
-            cmd = "ls *.txt"
-            response = dpi_xsa.cmd(args=cmd, cwd=dpath_log)
+            # 等待 ok 文件出现（确认 txt 文件写入完成）
+            logger.info("等待 ok 文件生成:超时时间%ss" % bzip_count_time)
+            wait_until(dpi_xsa.cmd, expect_value="1\n", step=2, timeout=bzip_count_time,
+                       args="ls {}/*.ok 2>/dev/null | wc -l".format(dpath_log))
+
+            # 通过 ok 文件名确定已完成的 txt 文件
+            cmd = "ls *.ok"
+            response_ok = dpi_xsa.cmd(args=cmd, cwd=dpath_log).strip()
             logger.info([cmd, dpath_log])
-            logger.info(response)
+            logger.info(response_ok)
             if config[f"{sheet_name}_filetype"] in ["txt"] or (
                     config[f"{sheet_name}_filetype"] == "xml" and config.get(f"{sheet_name}_splitflag", None)):
                 log_lines = []
-                # 文件日志名
-                for name in response.strip().split():
-                    content = dpi_xsa.getfo(remotepath=dpath_log.rstrip("/") + "/" + name).read().decode(
+                # 对每个 ok 文件，去掉 .ok 后缀得到 txt 文件名
+                for ok_name in response_ok.split():
+                    txt_name = ok_name.rsplit(".ok", 1)[0]
+                    content = dpi_xsa.getfo(remotepath=dpath_log.rstrip("/") + "/" + txt_name).read().decode(
                         "utf-8").strip().split("\n")
                     if config[sheet_name + "_exist_head"]:
                         content = content[1:]
@@ -791,7 +793,8 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                             mark.append(
                                 f"socket日志中的实际值时间[{time_act}]不在测试周期范围内，请检查目录文件：{bzip_log_write_path}")
                         key = "\t".join(
-                            [act_log["act_devid"], act_log["act_CommandId"], act_log["act_IP"], act_log["act_type"],
+                            [act_log["act_devid"], act_log["act_CommandId"], act_log["act_srcIp"],
+                             act_log["act_destIp"], act_log["act_destPort"], act_log["act_type"],
                              act_log["act_filename"]])
                         cnt = act_log["act_cnt"]
                         if key in key2cnt:
@@ -801,8 +804,8 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
                 for key, cnt in key2cnt.items():
                     key_tmp = copy.deepcopy(key.split("\t"))
-                    key_tmp.insert(3, str(cnt))
-                    key_tmp.insert(6, time_tmp)
+                    key_tmp.insert(5, str(cnt))
+                    key_tmp.insert(8, time_tmp)
                     act_log_list.append(dict(zip(act_heads, key_tmp)))
 
                 if config.get(f"{sheet_name}_sort_flag", None):
