@@ -662,7 +662,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                     "monitor", "filter"):
                         log_cyclefield = config[f"{logtype}_log_cyclefield"]
                         log_xmlprefix_pattern = config[f"{logtype}_log_xmlprefix"].replace("$provID", provinceId2provID.get(
-                            provinceId[:2], "999")).replace("$idcId", idcId)
+                            provinceId[:2], "999")).replace("$idcId", idcId).replace("$provinceId", provinceId.ljust(6, "0"))
                         log_xmlsuffix_pattern = config[f"{logtype}_log_xmlsuffix"]
                         logger.info(f"log_xmlprefix_pattern:\n{log_xmlprefix_pattern}")
                         logger.info(f"log_xmlsuffix_pattern:\n{log_xmlsuffix_pattern}")

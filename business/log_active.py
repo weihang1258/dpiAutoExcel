@@ -469,7 +469,7 @@ def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="ç”¨ä¾
 
         elif config.get(f"{sheet_name}_filetype") == "xml" and not config.get(f"{sheet_name}_splitflag", None):
             log_cyclefield = config[f"{sheet_name}_log_cyclefield"]
-            log_xmlprefix_pattern = config[f"{sheet_name}_log_xmlprefix"].replace("$provID", provinceId2provID.get(provinceId[:2], "999")).replace("$idcId", idcId)
+            log_xmlprefix_pattern = config[f"{sheet_name}_log_xmlprefix"].replace("$provID", provinceId2provID.get(provinceId[:2], "999")).replace("$idcId", idcId).replace("$provinceId", provinceId.ljust(6, "0"))
             log_xmlsuffix_pattern = config[f"{sheet_name}_log_xmlsuffix"]
             logger.info(f"log_xmlprefix_pattern:\n{log_xmlprefix_pattern}")
             logger.info(f"log_xmlsuffix_pattern:\n{log_xmlsuffix_pattern}")

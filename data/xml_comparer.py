@@ -34,7 +34,7 @@ class XMLComparer:
                 格式为 {字段路径: (开始时间, 结束时间)}
             length_fields (list, optional): 需要对比值长度的字段列表
         """
-        print((xml_str_exp, xml_str_act, ignore_fields, time_fields, length_fields))
+        # print((xml_str_exp, xml_str_act, ignore_fields, time_fields, length_fields))
         self.dict1 = self.xml_to_dict(xml_str_exp)  # 将第一个 XML 字符串解析为字典
         self.dict2 = self.xml_to_dict(xml_str_act)  # 将第二个 XML 字符串解析为字典
         self.dict2_keys_str = "\n".join(extract_field_paths(self.dict2))
@@ -150,7 +150,7 @@ class XMLComparer:
         self.compare_dicts(self.dict1, self.dict2)
         if self.differences:
             for diff in self.differences:
-                print(diff)
+                logger.info(diff)
             return False
         return True
 
