@@ -1,6 +1,6 @@
 # 活跃日志多类型策略下发 - 设计文档
 
-> 状态：设计讨论中
+> 状态：已 review 定稿，待 writing-plans
 > 背景：活跃日志 3.2 规范新增 `block`/`topDomainflag`/`topDomain` 等字段，与封堵过滤功能关联。要让 active log XML 覆盖这些字段，需在 pcap 发包前下发能命中的监测策略 + 过滤策略。当前 `log_active.py` 只清策略不下策略。
 
 ## 一、范围与边界
@@ -86,6 +86,8 @@
 
 三者都 `list_rstrip` 去尾部空元素，都绑定同一用例名，行数互不相关。
 
+策略提取说明：收集条件是"策略类型非空且策略非空"，两者都要非空才收集。策略ID 在提取时可为空（替换阶段3才用），但替换时若策略ID 为空会导致替换异常，故实际用例应保证策略ID 非空。
+
 ### 阶段2: 逐行判类型 + 确定 action
 
 | 步骤 | 动作 | 说明 |
@@ -118,12 +120,14 @@
 
 ### 阶段5: 下发与确认（四阶段，见第八节）
 
+"需清空/需等待的文件"= **本次实际下发策略的文件**（阶段4聚合后 file2policies 非空的文件），不是注册表全部文件。本次不下发策略的文件不清空、不等0、不下发、不等N。
+
 | 子阶段 | 动作 | 涉及确认项 |
 |---|---|---|
-| 5a 统一清空 | 所有需清空的文件批量写空（C5纯文本跳过） | 无 |
-| 5b 串行等0 | 逐文件 wait_until 确认归0 | C1、C3（仅 MAREX_VPN_BLOCK 加 oversea 偏移） |
+| 5a 统一清空 | 本次下发的所有文件批量写空（C5纯文本跳过）；流程A文件和流程B文件一起清 | 无 |
+| 5b 串行等0 | 逐文件 wait_until 确认归0（流程A文件用get_policy_total，流程B文件用adms） | C1、C3（仅 MAREX_VPN_BLOCK 加 oversea 偏移） |
 | 5c 批量下发 | 逐文件下发（md5check按类型），下发即返回不等；C5纯文本直接下发+sleep | 无 |
-| 5d 串行等N | 全部下发完，逐文件 wait_until 确认加载成功 | C2、C4（仅 MAREX_VPN_BLOCK 加 oversea 偏移） |
+| 5d 串行等N | 全部下发完，逐文件 wait_until 确认加载成功；len 为该文件聚合去重后的下发条数 | C2、C4（仅 MAREX_VPN_BLOCK 加 oversea 偏移） |
 
 ### 阶段6: 发包 + 收日志
 
@@ -295,7 +299,7 @@ pcap 与策略、期望日志并列为第三个独立提取流程。pcap 没有"
 |---|---|---|---|
 | 清空(5a) | marex_policy_update([], 文件) | marex_policy_update([], 文件) | ❌ 跳过 |
 | 等0(5b) | wait_until(get_policy_total, "0", action) | wait_until(adms_idc_debug2dict, "0", "adms_allrule_num") | ❌ 跳过 |
-| 替换(阶段3) | marex 正则 | fz_block 字段 / commandId | 原样 |
+| 替换(阶段3) | marex-full 正则 | fz_block字段(6.2) / commandId(6.3) | 原样 |
 | 下发(5c) | marex_policy_update(策略, 文件, **False**) | marex_policy_update(策略, 文件, **True**) | marex_policy_update(策略, 文件, **True**) |
 | 等N(5d) | wait_until(get_policy_total, str(len), action) | wait_until(adms_idc_debug2dict, str(len), "adms_allrule_num") | ❌ 跳过 |
 | 收尾 | - | - | sleep(3) |
