@@ -10,6 +10,7 @@
 vpn_block、vpn_block_kk、vpn_block_inner、dns_parse、fz_filter 等日志测试
 """
 
+import base64
 import copy
 import datetime
 import io
@@ -236,7 +237,7 @@ def _extract_pcap_flow_map(logserver, dpi_xsa, dpi_xdr, pcap_upload_info):
     3. 在 logserver 上解压 pcap 压缩文件到临时目录
     4. 用 tcpdump -r 提取每个 pcap 文件的五元组
     5. 构建 {五元组key: [pcap文件名列表]} 映射（去重）
-    6. 清理临时目录
+    6. 保留临时目录（不自动删除，便于排查 pcap 提取问题）
 
     Args:
         logserver: SocketLinux 连接对象（logserver）
@@ -325,8 +326,8 @@ def _extract_pcap_flow_map(logserver, dpi_xsa, dpi_xdr, pcap_upload_info):
         else:
             flow_map[key] = [pcap_name]
 
-    # 步骤 5：清理临时目录
-    logserver.cmd("rm -rf %s" % tmpdir)
+    # 步骤 5：保留临时目录（便于排查 pcap 提取问题，不自动删除）
+    logger.info(f"[pcapdump_log 定制] 保留解压目录供排查：{tmpdir}")
 
     logger.info(f"[pcapdump_log 定制] 提取完成，共 {len(flow_map)} 条五元组映射")
     for key, files in flow_map.items():
@@ -1180,7 +1181,10 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                         )
                         pcap_list = pcap_flow_map.get(five_tuple_key, None)
                         if pcap_list is not None:
-                            exp_log["exp_pcapList"] = "|".join(pcap_list)
+                            # 设备上报的 pcapList 为 base64 编码，期望值需同样编码后再比对
+                            exp_log["exp_pcapList"] = "|".join(
+                                base64.b64encode(name.encode("utf-8")).decode("utf-8") for name in pcap_list
+                            )
                         else:
                             mark.append(f"pcapList关联失败: 五元组[{five_tuple_key}]未在pcap文件中找到对应流")
                             exp_log["exp_pcapList"] = ""

@@ -461,13 +461,13 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
                         continue
                     filedir = fileType
                     fileName = f"/{filedir}/{fileName}"
-                    exp_log_list.append(dict(zip(exp_heads, ["3.1", idcId, houseid, "17258709496298640003", "1", "10",
+                    exp_log_list.append(dict(zip(exp_heads, ["3.2", idcId, houseid, "17258709496298640003", "1", "10",
                                                              deviceId.rjust(6, "0"), "", "", dev_ip, "", fileName,
                                                              fileType, "1", "2024-09-09 16:35:38", "2024-09-09 16:35:38"])))
-                    exp_log_list.append(dict(zip(exp_heads, ["3.1", idcId, houseid, "17258709496298640003", "1", "10",
+                    exp_log_list.append(dict(zip(exp_heads, ["3.2", idcId, houseid, "17258709496298640003", "1", "10",
                                                              deviceId.rjust(6, "0"), "", "", dev_ip, "", fileName,
                                                              fileType, "3", "2024-09-09 16:35:38", "2024-09-09 16:35:38"])))
-                    exp_log_list.append(dict(zip(exp_heads, ["3.1", idcId, houseid, "17258709496298640003", "1", "10",
+                    exp_log_list.append(dict(zip(exp_heads, ["3.2", idcId, houseid, "17258709496298640003", "1", "10",
                                                              deviceId.rjust(6, "0"), "", "", dev_ip, "", fileName,
                                                              fileType, "2", "2024-09-09 16:35:38", "2024-09-09 16:35:38"])))
 
