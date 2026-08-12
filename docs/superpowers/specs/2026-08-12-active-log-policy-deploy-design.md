@@ -318,3 +318,36 @@ oversea 偏移仅 `MAREX_VPN_BLOCK` 非零（跨境内置规则数），其他 a
 3. **oversea 偏移纳入公共函数**。
 
    `get_policy_total` 等待时的 `policys_length_oversea`（仅 `MAREX_VPN_BLOCK` 非零，跨境内置规则数），由公共函数按 action 自动处理。调用方不关心 vpn_block 内部偏移。偏移在处理该文件时动态获取（`cat vpn_block_inner.rule|grep -c`，现有逻辑）。
+
+## 十、实现范围（当前任务 vs 迁移预留）
+
+active log 当前任务最小化实现，公共函数可扩展，不破坏现有 log_key/eu_policy。
+
+### 10.1 当前任务（active log）实现范围
+
+| 维度 | 实现 | 说明 |
+|---|---|---|
+| 策略类型 | 仅"监测"(marex-full) + "反诈封堵(域名)"(fz_block字段) | active log 覆盖 block/topDomainflag/topDomain 所需的最小集 |
+| 替换方式 | 仅 marex-full (6.1) + fz_block字段 (6.2) | 这两种的规则内容格式不同，替换方式不可合并 |
+| 注册表 | 只填上述两行 | 其余类型留空，迁移时补 |
+| 场景维度 | active log 场景固定走 6.2 | gwfz 场景的 6.3(commandId) 不实现 |
+
+### 10.2 迁移预留（log_key/eu_policy 以后迁移时补）
+
+| 维度 | 预留点 | 何时补 |
+|---|---|---|
+| 替换方式 marex-blur (6.1b) | 注册表"替换方式"列可扩展 | 迁移 gwfz 的 fz_blurmatch.rule 时 |
+| 替换方式 commandId (6.3) | 注册表"替换方式"列可扩展 | 迁移 gwfz 的 fz_block/ip_block/fz_monitor/ip_monitor 时 |
+| `_add`/`_del` 变体 | 注册表路径用函数生成，变体通过文件名后缀派生 | 迁移 gwfz 16 列时 |
+| 场景维度 | 注册表"替换方式"按"类型×场景"配 | 迁移时同一文件多场景（如 fz_block.rule 的 6.2/6.3）需要 |
+| 策略类型 | 注册表可加行 | 迁移过滤/抓包/镜像/跨境/反诈监测/模糊匹配/动作/模板/IP段时 |
+
+### 10.3 三处替换差异的处理结论
+
+review 发现的三处替换差异（fz_block 场景差异、marex 两种 regex、_add/_del 变体），根因是**规则内容格式不同**，不是历史包袱，不可强行统一。处理方式：
+
+- 差异1（fz_block 6.2 vs 6.3）：注册表按"类型×场景"配替换方式。active log 用 6.2，gwfz 的 6.3 迁移时补。
+- 差异2（marex-full vs marex-blur）：注册表区分两种替换方式。active log 用 marex-full，marex-blur 迁移时补。
+- 差异3（_add/_del 变体）：注册表路径用函数生成。active log 不用变体，变体派生迁移时补。
+
+三处都不影响 active log 当前任务，公共函数注册表设计成可扩展即可。
