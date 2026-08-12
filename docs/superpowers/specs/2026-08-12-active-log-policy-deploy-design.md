@@ -45,25 +45,26 @@
 
 | 策略类型 | 规则文件 | action | action来源 | 替换方式 | 统计(等0/等N) | md5check |
 |---|---|---|---|---|---|---|
-| 监测 | eu_policy.rule | `MAREX_EU_PLC` | 解析 | marex | get_policy_total(eu_plc) | False |
-| 过滤 | eu_policy.rule | `MAREX_EU_PLC` | 解析 | marex | get_policy_total(eu_plc) | False |
-| 抓包 | pcapdump.rule | `MAREX_PCAPDUMP` | 解析 | marex | get_policy_total(pcapdump) | False |
-| 镜像 | mirror.rule | `MAREX_MIRR` | 解析 | marex | get_policy_total(mirr) | False |
-| 跨境阻断 | vpn_block.rule | `MAREX_VPN_BLOCK` | 解析 | marex | get_policy_total(vpn_block) | False |
-| 反诈封堵(域名) | fz_block.rule | `VIRTUAL_FZ_BLOCK_DOMAIN` | 虚拟 | fz_block字段 | adms_allrule_num | True |
-| 反诈封堵(IP) | ip_block.rule | `VIRTUAL_IP_BLOCK` | 虚拟 | commandId行首 | adms_allrule_num | True |
-| 反诈监测(域名) | fz_monitor.rule | `VIRTUAL_FZ_MONITOR_DOMAIN` | 虚拟 | commandId行首 | adms_allrule_num | True |
-| 反诈监测(IP) | ip_monitor.rule | `VIRTUAL_IP_MONITOR` | 虚拟 | commandId行首 | adms_allrule_num | True |
-| 反诈模糊匹配 | fz_blurmatch.rule | `VIRTUAL_FZ_BLURMATCH` | 虚拟 | marex | adms_allrule_num | True |
-| 反诈动作 | fz_action.txt | `VIRTUAL_FZ_ACTION` | 虚拟 | 原样 | 无(仅sleep) | True |
-| 反诈模板 | fz_template.txt | `VIRTUAL_FZ_TEMPLATE` | 虚拟 | 原样 | 无(仅sleep) | True |
-| IP段 | ip_segment.txt | `VIRTUAL_IP_SEGMENT` | 虚拟 | 原样 | 无(仅sleep) | True |
+| 监测 | eu_policy.rule | `MAREX_EU_PLC` | 解析 | marex-full (6.1) | get_policy_total(eu_plc) | False |
+| 过滤 | eu_policy.rule | `MAREX_EU_PLC` | 解析 | marex-full (6.1) | get_policy_total(eu_plc) | False |
+| 抓包 | pcapdump.rule | `MAREX_PCAPDUMP` | 解析 | marex-full (6.1) | get_policy_total(pcapdump) | False |
+| 镜像 | mirror.rule | `MAREX_MIRR` | 解析 | marex-full (6.1) | get_policy_total(mirr) | False |
+| 跨境阻断 | vpn_block.rule | `MAREX_VPN_BLOCK` | 解析 | marex-full (6.1) | get_policy_total(vpn_block) | False |
+| 反诈封堵(域名) | fz_block.rule | `VIRTUAL_FZ_BLOCK_DOMAIN` | 虚拟 | eu/active场景:fz_block字段(6.2) / gwfz场景:commandId(6.3) | adms_allrule_num | True |
+| 反诈封堵(IP) | ip_block.rule | `VIRTUAL_IP_BLOCK` | 虚拟 | commandId (6.3) | adms_allrule_num | True |
+| 反诈监测(域名) | fz_monitor.rule | `VIRTUAL_FZ_MONITOR_DOMAIN` | 虚拟 | commandId (6.3) | adms_allrule_num | True |
+| 反诈监测(IP) | ip_monitor.rule | `VIRTUAL_IP_MONITOR` | 虚拟 | commandId (6.3) | adms_allrule_num | True |
+| 反诈模糊匹配 | fz_blurmatch.rule | `VIRTUAL_FZ_BLURMATCH` | 虚拟 | marex-blur (6.1b) | adms_allrule_num | True |
+| 反诈动作 | fz_action.txt | `VIRTUAL_FZ_ACTION` | 虚拟 | 原样 (6.4) | 无(仅sleep) | True |
+| 反诈模板 | fz_template.txt | `VIRTUAL_FZ_TEMPLATE` | 虚拟 | 原样 (6.4) | 无(仅sleep) | True |
+| IP段 | ip_segment.txt | `VIRTUAL_IP_SEGMENT` | 虚拟 | 原样 (6.4) | 无(仅sleep) | True |
 
 **关键说明：**
 
 - **action 命名**：`MAREX_` 前缀 = 真实 action（从规则 `action.do{...}` 解析，参与设备通信，下发时传原始值如 `eu_plc`/`pcapdump`）；`VIRTUAL_` 前缀 = 虚拟 action（纯流程路由 key，不参与设备通信）。
 - **监测 + 过滤 多对一**：同 action `MAREX_EU_PLC`、同文件 `eu_policy.rule`，阶段4按文件聚合时必须合并后一次下发（分两批会互相覆盖）。
-- **`_add`/`_del` 变体**：`fz_block_add.rule` 等是同类规则的增量操作文件，走同一流程、不同文件路径，注册表作为同类型的"变体"标识。
+- **替换方式取决于"策略类型 × 场景"**（review 修正）：`fz_block.rule` 在 eu_policy/active log 场景用 fz_block 字段分割替换（6.2），在 gwfz 场景用 commandId 行首替换（6.3）。公共函数需按场景选择替换方式。
+- **`_add`/`_del` 变体**：`fz_block_add.rule`/`fz_block_del.rule`/`ip_block_add.rule` 等是同类规则的增量操作文件，走与基础文件相同的替换方式和流程，仅远程文件路径不同。注册表用基础类型标识，变体通过文件名后缀派生路径。
 - **同一文件两套行为**：`fz_block.rule` 在 idcfz 场景走 adms 统计（清/等0/下/等N），在 gwfz 场景只 md5check+sleep。active log 场景走 adms 统计，见第九节决策1。
 
 ## 四、完整流程（编号表格，不用 mermaid）
@@ -95,12 +96,15 @@
 
 ### 阶段3: 占位符替换（按替换方式分支，见第六节）
 
-| 替换方式 | 适用类型 | 详见 |
-|---|---|---|
-| marex | 监测/过滤/抓包/镜像/跨境/反诈模糊匹配 | 6.1 |
-| fz_block字段 | 反诈封堵(域名) | 6.2 |
-| commandId行首 | 反诈封堵(IP)/反诈监测(域名/IP) | 6.3 |
-| 原样 | 反诈动作/模板/IP段 | 6.4 |
+| 替换方式 | 适用类型 | 场景 | 详见 |
+|---|---|---|---|
+| marex-full | 监测/过滤/抓包/镜像/跨境 | 所有场景 | 6.1 |
+| marex-blur | 反诈模糊匹配 | gwfz | 6.1b |
+| fz_block字段 | 反诈封堵(域名) | eu_policy/active log | 6.2 |
+| commandId行首 | 反诈封堵(域名)/封堵(IP)/监测(域名/IP) | gwfz | 6.3 |
+| 原样 | 反诈动作/模板/IP段 | 所有场景 | 6.4 |
+
+注：反诈封堵(域名) 在 eu_policy/active log 场景用 6.2，在 gwfz 场景用 6.3。
 
 ### 阶段4: 按规则文件聚合（关键：按文件归组，不按类型）
 
@@ -184,24 +188,39 @@ pcap 与策略、期望日志并列为第三个独立提取流程。pcap 没有"
 
 **active log 场景的 sip/dip/host/url 来源**（决策）：active log 是 pcap 重放，没有 webvisit 的靶站概念（eu_policy.py 的 sip/dip 来自 `ip_靶站A`/`ip_靶站B` 配置）。active log 选**配置 sheet 新增配置项**方案：fz_block 规则里的 IP/host 必须和 pcap 里的流量 IP 对齐，pcap 固定则 IP 固定，配一次即可，与 eu_policy 从配置取 IP 的方式一致。不采用"用例列"方案（不同用例重复填 IP，pcap 固定时无必要）。
 
-**active log 实际使用的策略类型**：仅"监测"（marex，覆盖 findDomainListDomain 等基础字段）+ "反诈封堵(域名)"（fz_block字段，覆盖 block/topDomainflag/topDomain）。注册表的其余类型（过滤/抓包/镜像/跨境/反诈监测/模糊匹配/动作/模板/IP段）为公共函数通用性而保留，供 log_key/eu_policy 以后迁移用，active log 不用。
+**active log 实际使用的策略类型**：仅"监测"（marex-full，覆盖 findDomainListDomain 等基础字段）+ "反诈封堵(域名)"（fz_block字段，覆盖 block/topDomainflag/topDomain）。注册表的其余类型（过滤/抓包/镜像/跨境/反诈监测/模糊匹配/动作/模板/IP段）为公共函数通用性而保留，供 log_key/eu_policy 以后迁移用，active log 不用。
 
-### 6.1 marex 替换（监测/过滤/抓包/镜像/跨境/反诈模糊匹配）
+**替换方式取决于"策略类型 × 场景"两个维度**（review 修正）：同一个 `fz_block.rule` 文件，在 eu_policy/active log 场景用管道字段分割替换（6.2），在 gwfz 场景用 commandId 行首替换（6.3）。同理，"marex"替换有两种 regex：普通策略列用 marex-full（6.1，含 hid/cid/prex/vpnId），fz_blurmatch.rule 用 marex-blur（6.1b，含 id= 但无 hid）。注册表的"替换方式"列标注的是该类型在各场景的实际方式。
+
+### 6.1 marex-full 替换（监测/过滤/抓包/镜像/跨境）
+
+适用：log_key 普通策略列、active log 监测策略。代码出处 `log_key.py:632-634`。
 
 | 步骤 | 动作 |
 |---|---|
-| 6.1.1 | `re.sub hid=\d+, -> hid={houseid_inner},` |
-| 6.1.2 | `re.sub 行首^\d+ -> 1+策略ID[-6:]` |
-| 6.1.3 | `re.sub cid= / prex= / vpnId= -> 策略ID` |
+| 6.1.1 | `re.sub(r"hid=\d+,", hid={houseid_inner},)` |
+| 6.1.2 | `re.sub(r"^\d+\s", 1+策略ID[-6:]+" ")` |
+| 6.1.3 | `re.sub(r"(?<=cid=)\d+,|(?<=prex=)\d+|(?<=vpnId=)\d+,", 策略ID+",")` |
 
-### 6.2 fz_block 字段替换（反诈封堵 域名）
+### 6.1b marex-blur 替换（反诈模糊匹配 fz_blurmatch.rule）
+
+适用：gwfz 场景 fz_blurmatch.rule。代码出处 `log_key.py:733`。与 marex-full 不同：无 hid 替换，有 id= 替换。
+
+| 步骤 | 动作 |
+|---|---|
+| 6.1b.1 | `re.sub(r"(?<=id=)\d+", 策略ID)` |
+| 6.1b.2 | `re.sub(r"^\d+", 1+策略ID[-6:])` |
+
+### 6.2 fz_block 字段替换（反诈封堵 域名 - eu_policy/active log 场景）
+
+适用：eu_policy.py 的 fz_block.rule、active log 场景的 fz_block.rule。代码出处 `eu_policy.py:302-318`。
 
 | 步骤 | 动作 | 说明 |
 |---|---|---|
 | 6.2.1 | `fields = 策略.split("|")` | 管道分割 |
 | 6.2.2 | `fields[0] = 策略ID` | 策略ID |
 | 6.2.3 | `fields[3] = hid` | 从 house_ipsegs.txt 取 |
-| 6.2.4 | 按 `fields[4]` 类型替换 `fields[5]` | 见下表 |
+| 6.2.4 | 按 `fields[4]` 类型替换 `fields[5]` | 见下表；未识别类型 raise RuntimeError |
 | 6.2.5 | `策略 = "|".join(fields)` | 重组 |
 
 `fields[4]` 类型对应：
@@ -212,14 +231,19 @@ pcap 与策略、期望日志并列为第三个独立提取流程。pcap 没有"
 | 8 | 源IP | sip（含"-"则为 `sip-sip`） |
 | 2 | host | host |
 | 1 | url | url_with_protocol |
+| 其他 | - | raise RuntimeError（不支持） |
 
-### 6.3 commandId 行首替换（反诈封堵IP/反诈监测）
+### 6.3 commandId 行首替换（gwfz 场景 fz_block/ip_block/fz_monitor/ip_monitor）
+
+适用：gwfz 场景的所有 `.rule` 文件（fz_block.rule、ip_block.rule、fz_monitor.rule、ip_monitor.rule 及其 _add/_del 变体）。代码出处 `log_key.py:731`。注意：gwfz 场景的 fz_block.rule 用此方式，而非 6.2 的字段分割方式。
 
 | 步骤 | 动作 |
 |---|---|
-| 6.3.1 | `re.sub ^\d+ -> 策略ID` |
+| 6.3.1 | `re.sub(r"^\d+", 策略ID)` |
 
 ### 6.4 原样（反诈动作/模板/IP段）
+
+适用：fz_action.txt、fz_template.txt、ip_segment.txt（所有场景）。代码出处 `log_key.py:735`。
 
 | 步骤 | 动作 |
 |---|---|
