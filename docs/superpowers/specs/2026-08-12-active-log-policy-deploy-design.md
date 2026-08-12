@@ -174,7 +174,17 @@ pcap 与策略、期望日志并列为第三个独立提取流程。pcap 没有"
 
 ## 六、占位符替换细节
 
-替换所需的配置上下文（`houseid`/`houseid_inner`/`hid`/`sip`/`dip`/`host`/`url`）来自"配置"sheet 和 `house_ipsegs.txt`，与现有 `log_key.py`/`eu_policy.py` 取值方式一致。
+替换所需的配置上下文（`houseid`/`houseid_inner`/`hid`/`sip`/`dip`/`host`/`url`）来源：
+
+| 变量 | 来源 | 说明 |
+|---|---|---|
+| `houseid` / `houseid_inner` | 配置 sheet（现有，`house_ipsegs` 第一行 split `|`） | log_active 已有（line 183） |
+| `hid` | 设备 `house_ipsegs.txt` 动态读取（现有，eu_policy.py:299 同方式） | - |
+| `sip` / `dip` / `host` / `url` | 配置 sheet 新增配置项（`ip_dip`/`ip_sip`/`block_host`/`block_url`） | 见下文说明 |
+
+**active log 场景的 sip/dip/host/url 来源**（决策）：active log 是 pcap 重放，没有 webvisit 的靶站概念（eu_policy.py 的 sip/dip 来自 `ip_靶站A`/`ip_靶站B` 配置）。active log 选**配置 sheet 新增配置项**方案：fz_block 规则里的 IP/host 必须和 pcap 里的流量 IP 对齐，pcap 固定则 IP 固定，配一次即可，与 eu_policy 从配置取 IP 的方式一致。不采用"用例列"方案（不同用例重复填 IP，pcap 固定时无必要）。
+
+**active log 实际使用的策略类型**：仅"监测"（marex，覆盖 findDomainListDomain 等基础字段）+ "反诈封堵(域名)"（fz_block字段，覆盖 block/topDomainflag/topDomain）。注册表的其余类型（过滤/抓包/镜像/跨境/反诈监测/模糊匹配/动作/模板/IP段）为公共函数通用性而保留，供 log_key/eu_policy 以后迁移用，active log 不用。
 
 ### 6.1 marex 替换（监测/过滤/抓包/镜像/跨境/反诈模糊匹配）
 
