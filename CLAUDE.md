@@ -38,6 +38,13 @@ python build_release.py
 # Build exe only (quick, no packaging)
 pyinstaller main_exe.spec --clean
 
+# Web platform (DPI TestCenter) — start backend + frontend dev servers together
+scripts/dev.bat            # Windows
+./scripts/dev.sh           # Linux/Mac
+# Backend only:  cd web && python -m uvicorn main:app --reload --port 8000
+# Frontend only: cd web/frontend && npm run dev
+# Initialize/seed web DB: cd web && python seed.py
+
 # Install dependencies
 pip install -r requirements.txt
 ```
@@ -56,6 +63,8 @@ io_handler/       # 文件 I/O 处理 (excel, ftp_client)
 monitor/           # 状态监控 (dpistat, tcpdump)
 protocol/          # 协议处理 (pcap_analyzer)
 utils/             # 工具模块 (common, dpi_helper, log_handler, rdm_extractor 等)
+web/               # DPI TestCenter Web 平台 (FastAPI 后端 + Vue 3 前端，通过 adapters 桥接现有 CLI)
+docs/              # 架构文档 (web-architecture.md)
 ```
 
 ### Two Communication Modes
@@ -86,7 +95,7 @@ Excel Test Cases → core/excel_reader → business/* → core/result → Excel 
 - **Socket Protocol**: Uses struct-packed binary protocol with gzip-compressed JSON payloads
 - **Dynamic Logging**: `DynamicFileHandler` allows switching log files at runtime for per-case logging
 - **Stat Files**: DPI health is checked via `/dev/shm/xsa/*.stat` shared memory files
-- **Sheet Handler Registration**: Each sheet type maps to a handler class via `SHEET_HANDLERS` dict in `main.py`
+- **Sheet Handler Registration**: Each sheet type maps to a `SheetHandler` (wrapping a business function) via the `SHEET_HANDLERS` dict in `main.py`; `SHEET_GROUPS` groups them by category (日志/策略/其他/审计/安装/活跃日志). The web platform dispatches through the same dict via `web/adapters/execution_adapter.py`.
 
 ### Adding New Test Types
 1. Create a new module in `business/` implementing a handler class
@@ -113,6 +122,32 @@ Excel Test Cases → core/excel_reader → business/* → core/result → Excel 
 - **Device Init Config sheet**: Pre-test device setup commands
 - `core/excel_reader.parser_excel()` parses all sheets into a dict keyed by sheet name
 
+### Web Platform (DPI TestCenter)
+
+A FastAPI + Vue 3 management UI layered on top of the existing CLI handlers — it does **not** reimplement test logic. The bridge is the adapter layer.
+
+```
+Browser (Vue 3 + Element Plus)
+  ↕ HTTP / WebSocket
+FastAPI backend (web/)
+  ↕ async SQLAlchemy
+SQLite (data/testcenter.db)
+  ↕ Adapters (web/adapters/)
+Existing CLI code (business/*.py via SHEET_HANDLERS)
+```
+
+- **Backend** (`web/`): `main.py` (FastAPI entry, JWT dependency, lifespan), `api/` (14 routers), `services/` (business logic), `models/` (SQLAlchemy tables), `config.py` (`Settings` — DB URL, JWT, CORS, encryption key).
+- **Frontend** (`web/frontend/`): Vue 3 + Vite + Element Plus + Pinia + ECharts; dev server on port 5173, backend on 8000, API docs at `/docs`.
+- **Adapters** (`web/adapters/`) — the critical bridge to CLI:
+  - `p_excel_builder.py` reconstructs the `p_excel` dict (same shape `parser_excel()` produces) from DB rows, so business handlers run unchanged.
+  - `execution_adapter.py` reuses `SHEET_HANDLERS` from `main.py` to dispatch sheet → handler.
+  - `log_adapter.py` injects a logging `Handler` that streams handler logs to WebSocket + DB.
+  - `device_adapter.py` wraps `SocketLinux`/SSH connections.
+- **Config override chain** (`services/config_resolver.py`): 6 levels — Library → DeviceGroup → Project → Category → Task → TaskCategory.
+- **Execution** (`services/execution_service.py` + `result_collector.py`): ThreadPoolExecutor, 5-state machine, real-time progress over WebSocket (`api/ws.py`).
+
+Design docs: `web/design/` (DB schema, API endpoints, execution engine) and `docs/web-architecture.md`.
+
 ## Important Modules
 
 | Module | Purpose |
@@ -135,6 +170,12 @@ Excel Test Cases → core/excel_reader → business/* → core/result → Excel 
 | `build_release.py` | 完整发布构建脚本（PyInstaller + 复制文件 + 打包 zip） |
 | `打包操作文档.md` | 构建打包操作文档 |
 | `utils/common.py` | 通用工具函数 |
+| `web/main.py` | FastAPI 应用入口（生命周期、JWT 依赖、路由注册） |
+| `web/adapters/p_excel_builder.py` | 从 DB 行重建 `p_excel` dict，桥接 Web → CLI handler |
+| `web/adapters/execution_adapter.py` | 复用 `SHEET_HANDLERS` 分发 sheet 执行 |
+| `web/services/execution_service.py` | 线程池执行引擎 + 5 态状态机 |
+| `web/services/config_resolver.py` | 6 级配置覆盖链 |
+| `web/services/result_collector.py` | 实时结果聚合与进度跟踪 |
 
 ## Development Notes
 
