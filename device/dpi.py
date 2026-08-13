@@ -103,7 +103,7 @@ class Dpi(SocketLinux):
         Returns:
             bool: True 表示成功停止，False 表示失败
         """
-        self.cmd(args="sudo sh dpikill.sh", cwd="/opt/dpi")
+        self.cmd(args="sh dpikill.sh", cwd="/opt/dpi")
         logger.info("DPI停止")
         response = wait_until(func=self.cmd, expect_value="0\n", timeout=timeout, args="ps -ef|grep '/opt/dpi/xsa$' -c")
         if response:
@@ -122,10 +122,10 @@ class Dpi(SocketLinux):
             bool: True 表示启动成功，False 表示失败
         """
         if self.cmd("ps -ef|grep '/opt/dpi/xsa$' -c") == "1\n":
-            # self.cmd(args="sudo sh dpikill.sh", cwd="/opt/dpi")
+            # self.cmd(args="sh dpikill.sh", cwd="/opt/dpi")
             return self.wait_alive(timeout)
 
-        self.cmd(args="sudo sh dpirun.sh", cwd="/opt/dpi")
+        self.cmd(args="sh dpirun.sh", cwd="/opt/dpi")
         logger.info("DPI启动中")
         if self.wait_alive(timeout):
             time.sleep(10)
@@ -168,9 +168,9 @@ class Dpi(SocketLinux):
             op: 操作类型，"start" 或 "stop"
         """
         if op == "start" and int(self.cmd(args="ps -ef|grep policyserver|grep -v grep|wc -l")) == 0:
-            cmd = "sudo /opt/dpi/policyserver &"
+            cmd = "/opt/dpi/policyserver &"
         elif op == "stop":
-            cmd = "sudo kill `ps -ef|grep policyserver|grep -v grep|awk '{print $2}'`"
+            cmd = "kill `ps -ef|grep policyserver|grep -v grep|awk '{print $2}'`"
         else:
             return
         self.cmd(args=cmd, wait=False)
@@ -199,7 +199,7 @@ class Dpi(SocketLinux):
             bool: True 表示成功，抛出异常表示失败
         """
         logger.info("清空dpi状态:/opt/dpi/cmdmsg xsa 1")
-        cmd1 = "sudo /opt/dpi/cmdmsg xsa 1"
+        cmd1 = "/opt/dpi/cmdmsg xsa 1"
         cmd2 = "cat /dev/shm/xsa/xrt.stat |grep total|awk '{print $4}'"
         res = None
         # 等待流量超时
@@ -1201,8 +1201,8 @@ class Dpi(SocketLinux):
             logger.info("删除原dpi程序")
             self.rm("/opt/dpi")
         dir, basename = os.path.split(dpipath)
-        logger.info(f"执行命令：sudo ./{basename}")
-        logger.info(self.cmd(f"cd {dir};sudo ./{basename}", cwd=dir, bufsize=40960))
+        logger.info(f"执行命令：./{basename}")
+        logger.info(self.cmd(f"cd {dir};./{basename}", cwd=dir, bufsize=40960))
         if self.isfile("/opt/dpi/syscfg.json"):
             raise RuntimeError("执行完install.sh后dpi存在syscfg.json")
 
@@ -1273,7 +1273,7 @@ class Dpi(SocketLinux):
             # 清理日志信息
             self.cmd(args="truncate -s 0 /var/log/dpi.log")
             # 执行切换
-            # cmd = f"sudo ./{dpimode_list[1]}_mod_switch.sh {dpimode_list[2]} {' '.join(args)}"
+            # cmd = f"./{dpimode_list[1]}_mod_switch.sh {dpimode_list[2]} {' '.join(args)}"
             cmd = ["sudo", "bash", f"{dpimode_list[1]}_mod_switch.sh", dpimode_list[2]] + list(args)
             logger.info(cmd)
             # logger.info(self.cmd(cmd, cwd=path, wait=True))

@@ -542,7 +542,7 @@ class SocketLinux:
         :param args: 例如： -r
         :return:
         '''
-        cmd = f"sudo rm {args} {path}"
+        cmd = f"rm {args} {path}"
         response = self.cmd(cmd, cwd=cwd, returnall=True)
         if response["code"]!= 0:
             raise RuntimeError(f"SocketLinux.rm处理异常：{response}，对应命令：{cmd}")
@@ -557,7 +557,7 @@ class SocketLinux:
         if not self.isdir(path):
             logger.info(f"目录不存在：{path}")
             return
-        cmd = f"sudo find {path} {args} -exec rm -rf {{}} \\;"
+        cmd = f"find {path} {args} -exec rm -rf {{}} \\;"
         logger.info(f"清空目录：{path}，命令：{cmd}")
         response = self.cmd(cmd, cwd=cwd, returnall=True)
         # if response["code"]!= 0:
@@ -570,7 +570,7 @@ class SocketLinux:
         :param args: 例如： -name "*.txt"
         :return:
         '''
-        cmd = f"sudo find {path} {args} -type f -exec rm -rf {{}} \\;"
+        cmd = f"find {path} {args} -type f -exec rm -rf {{}} \\;"
         response = self.cmd(cmd, cwd=cwd, returnall=True)
         if response["code"]!= 0:
             raise RuntimeError(f"SocketLinux.clearsubfile处理异常：{response}，对应命令：{cmd}")
@@ -581,7 +581,7 @@ class SocketLinux:
         :return:
         '''
         for path in paths:
-            cmd = f"sudo find / {path}* -exec rm -rf {{}} \\;"
+            cmd = f"find / {path}* -exec rm -rf {{}} \\;"
             response = self.cmd(cmd, returnall=True)
             if response["code"]!= 0:
                 raise RuntimeError(f"SocketLinux.cleardpifile处理异常：{response}，对应命令：{cmd}")
@@ -795,7 +795,7 @@ if __name__ == '__main__':
 
     # a = {'pcaps': ['/home/pcap_auto/bc/pcapdump_1.pcap'], 'eth': 'ens256', 'chunk_size': 1, 'buffer_size': 1,'pps_limit': None, 'mbps_limit': None, 'num_producers': None, 'show_stats': True, 'show_progress': True}
     # a = {'args': 'ls -rt|tail -n 1|grep xml$', 'cwd': '/xdr/100000000012345/3/2025-02-17', 'env': None, 'shell': True, 'stdout': -1, 'stderr': -1, 'encoding': 'utf-8', 'wait': True}
-    # a = {'args': 'sudo expr $(find /tmp/txt -type f | wc -l) % 2', 'cwd': None, 'env': None, 'shell': True, 'stdout': -1, 'stderr': -1, 'encoding': 'utf-8', 'wait': True}
+    # a = {'args': 'expr $(find /tmp/txt -type f | wc -l) % 2', 'cwd': None, 'env': None, 'shell': True, 'stdout': -1, 'stderr': -1, 'encoding': 'utf-8', 'wait': True}
     # logger.info([sl.cmd("md5sum /dev/shm/xsa/time_main.stat1|awk '{print $1}'")])
 
     # logger.info(sl.getsocketclientverion())
