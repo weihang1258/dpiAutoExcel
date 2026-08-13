@@ -624,6 +624,9 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                                     logfiletype = commandid2logfiletype.get(commandid, None)
                                     if not logfiletype:
                                         raise RuntimeError(f"策略id：{commandid}不存在")
+                                # mirrorvlan 不提取预期值，只统计实际值
+                                if logfiletype.startswith("mirrorvlan") or logfiletype == "mirrorlog_pc":
+                                    continue
                                 if logtype in ("mirrorvlan_log", "pcapdump_log"):
                                     if dpimode == "com_cmcc_is":
                                         sip = fields[5]
