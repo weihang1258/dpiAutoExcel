@@ -79,3 +79,54 @@ def substitute_policy(policy: str, policy_id: str, subst: str, ctx: dict) -> str
         return "|".join(fields)
 
     raise ValueError(f"未知替换方式：{subst}")
+
+
+def extract_policies(cases: dict) -> list:
+    """从用例行中提取策略行（策略类型非空且策略非空、用例执行状态=1）。
+
+    Args:
+        cases: p_excel["sheet_name2cases"][sheet_name]，{用例名: [行dict, ...]}
+
+    Returns:
+        [(策略ID, 策略类型, 策略原文), ...]，按用例顺序、行顺序
+    """
+    rows = []
+    for case_name, case_lines in cases.items():
+        for line in case_lines:
+            if not line.get("用例名"):
+                continue
+            if line.get("执行状态") is not None and int(line["执行状态"]) != 1:
+                continue
+            if line.get("策略类型") and line.get("策略"):
+                rows.append((line.get("策略ID"), line["策略类型"], line["策略"]))
+    return rows
+
+
+def aggregate_policies(policy_rows: list, ctx: dict) -> dict:
+    """按规则文件聚合替换后的策略，文件内去重。
+
+    Args:
+        policy_rows: extract_policies() 的返回
+        ctx: substitute_policy() 的上下文
+
+    Returns:
+        {rule_file: {"policies": [bytes, ...], "action": str,
+                     "stat": str, "md5check": bool}}
+    """
+    agg = {}
+    for policy_id, policy_type, policy_text in policy_rows:
+        spec = get_policy_spec(policy_type)
+        rule_file = spec["rule_file"]
+        if rule_file not in agg:
+            agg[rule_file] = {"policies": [], "action": None,
+                              "stat": spec["stat"], "md5check": spec["md5check"]}
+        if spec["action_kind"] == "parse":
+            action = get_action_from_marex(policy_text)
+        else:
+            action = spec["action"]
+        agg[rule_file]["action"] = action
+        agg[rule_file]["policies"].append(
+            substitute_policy(policy_text, policy_id, spec["subst"], ctx).encode("utf-8"))
+    for info in agg.values():
+        info["policies"] = list(dict.fromkeys(info["policies"]))
+    return agg
