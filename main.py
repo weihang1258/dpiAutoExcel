@@ -608,4 +608,4 @@ if __name__ == '__main__':
         run(excel_path=args.file, sheet=args.sheet)
     else:
         logger.warning("请使用参数 --help")
-        # run(excel_path="用例_移动_1070.xlsx", sheet="pcapdump_log")
+        run(excel_path="用例_移动_1070.xlsx", sheet="mirrorvlan")
