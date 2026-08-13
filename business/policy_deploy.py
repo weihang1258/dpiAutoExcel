@@ -6,6 +6,7 @@
 import re
 
 from device.dpi_constants import action2policyfile, fz_block_rulefile
+from utils.common import wait_until
 from utils.marex_helper import get_action_from_marex
 
 # 策略类型注册表：key=用例"策略类型"列取值
@@ -130,3 +131,45 @@ def aggregate_policies(policy_rows: list, ctx: dict) -> dict:
     for info in agg.values():
         info["policies"] = list(dict.fromkeys(info["policies"]))
     return agg
+
+
+def _stat_zero(info, stat_dpi_xsa):
+    """返回 (func, expect, args) 用于等0。oversea 偏移仅 MAREX_VPN_BLOCK，本次不触发。"""
+    if info["stat"] == "get_policy_total":
+        return stat_dpi_xsa.get_policy_total, "0", info["action"]
+    return stat_dpi_xsa.adms_idc_debug2dict, "0", "adms_allrule_num"
+
+
+def _stat_loaded(info, stat_dpi_xsa):
+    """返回 (func, expect, args) 用于等N。"""
+    n = str(len(info["policies"]))
+    if info["stat"] == "get_policy_total":
+        return stat_dpi_xsa.get_policy_total, n, info["action"]
+    return stat_dpi_xsa.adms_idc_debug2dict, n, "adms_allrule_num"
+
+
+def deploy_policies(agg: dict, dpi_xsa, stat_dpi_xsa) -> None:
+    """四阶段下发确认：5a 统一清空 → 5b 串行等0 → 5c 批量下发 → 5d 串行等N。
+
+    Args:
+        agg: aggregate_policies() 的返回
+        dpi_xsa: Dpi 实例（有 marex_policy_update）
+        stat_dpi_xsa: CheckDpiStat 实例（有 get_policy_total/adms_idc_debug2dict）
+    """
+    # 5a 统一清空（本次实际下发策略的文件）
+    for rule_file, info in agg.items():
+        dpi_xsa.marex_policy_update(policy=[], path=rule_file)
+
+    # 5b 串行等0
+    for rule_file, info in agg.items():
+        func, expect, arg = _stat_zero(info, stat_dpi_xsa)
+        wait_until(func, expect, 2, 60, arg)
+
+    # 5c 批量下发
+    for rule_file, info in agg.items():
+        dpi_xsa.marex_policy_update(policy=info["policies"], path=rule_file, md5check=info["md5check"])
+
+    # 5d 串行等N
+    for rule_file, info in agg.items():
+        func, expect, arg = _stat_loaded(info, stat_dpi_xsa)
+        wait_until(func, expect, 2, 60, arg)
