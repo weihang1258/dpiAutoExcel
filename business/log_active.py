@@ -34,6 +34,7 @@ from device.dpi_constants import (
     commoninfo_rulefile, eu_active_resource_rulefile, pcip_ipsegsfile, fz_block_rulefile,
     action2policyfile, provinceId2provID
 )
+from business.policy_deploy import extract_policies, aggregate_policies, deploy_policies, extract_pcaps
 
 logger = setup_logging(log_file_path="log/log_active.log", logger_name="log_active")
 
@@ -264,13 +265,28 @@ def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用�
     logger.info("eu_active_resource.rule加载")
     dpi_xsa.putfo(fl=io.BytesIO(eu_active_resource_rule.encode("utf-8")), remotepath=eu_active_resource_rulefile, overwrite=False)
 
-    # 清空策略
-    logger.info("清空策略")
-    if dpi_xsa.isfile(fz_block_rulefile):
-        logger.info(f"清空idc_fz策略：{fz_block_rulefile}")
-        dpi_xsa.marex_policy_update(policy=[], path=fz_block_rulefile)
-    for policyfile in action2policyfile.values():
-        dpi_xsa.marex_policy_update(policy=[], path=policyfile)
+    # 策略提取/替换/聚合/下发（公共模块）
+    policy_rows = extract_policies(cases)
+    if policy_rows:
+        ctx = {
+            "houseid_inner": houseid_inner,
+            "hid": dpi_xsa.cmd("cat /opt/dpi/xsaconf/rule/house_ipsegs.txt |grep '|' |tail -n 1|awk -F '|' '{print $2}'").strip(),
+            "sip": config["ip_sip"],
+            "dip": config["ip_dip"],
+            "host": config["block_host"],
+            "url": config["block_url"],
+        }
+        agg = aggregate_policies(policy_rows, ctx)
+        logger.info(f"策略聚合结果：{list(agg.keys())}")
+        deploy_policies(agg, dpi_xsa, stat_dpi_xsa)
+    else:
+        # 无策略行时保持现状：清空全部策略（原逻辑）
+        logger.info("清空策略")
+        if dpi_xsa.isfile(fz_block_rulefile):
+            logger.info(f"清空idc_fz策略：{fz_block_rulefile}")
+            dpi_xsa.marex_policy_update(policy=[], path=fz_block_rulefile)
+        for policyfile in action2policyfile.values():
+            dpi_xsa.marex_policy_update(policy=[], path=policyfile)
 
     # 等待2个上报周期
     logger.info(f"等待2个上报周期:{activecycletime * 2}")
@@ -299,20 +315,7 @@ def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用�
     logger.info(f"开始时间：{gettime(4)}")
 
     logger.info("执行发包")
-    pcaps_tmp = list()
-    for case_name, case in cases.items():
-        if not case[0]["用例名"] or (case[0]["执行状态"] and int(case[0]["执行状态"])) != 1:
-            continue
-
-        # 发包
-        if case[0]["pcap"]:
-            path_flag = "/" if config["pcap_path"].startswith("/") else "\\"
-            pcaps = "\n".join(list(
-                map(lambda x: config["pcap_path"].rstrip(path_flag) + path_flag + x.lstrip(path_flag),
-                    case[0]["pcap"].split())))
-            if path_flag == "\\":
-                pcaps = pcaps.replace("/", path_flag)
-            pcaps_tmp.append(pcaps)
+    pcaps_tmp = extract_pcaps(cases, config["pcap_path"])
 
     if pcaps_tmp and config.get(f"{sheets_sendpkt}_sendpktsmode") == "scapy_send":
         pcap_send(
