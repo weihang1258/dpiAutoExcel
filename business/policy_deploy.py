@@ -173,3 +173,27 @@ def deploy_policies(agg: dict, dpi_xsa, stat_dpi_xsa) -> None:
     for rule_file, info in agg.items():
         func, expect, arg = _stat_loaded(info, stat_dpi_xsa)
         wait_until(func, expect, 2, 60, arg)
+
+
+def extract_pcaps(cases: dict, pcap_path: str) -> list:
+    """逐行收集 pcap 列（不再只取首行），与现有 log_active.py:308-312 路径拼接一致。
+
+    Returns:
+        [换行分隔的多pcap路径串, ...]，供 pcap_send(pcaps=...) 使用
+    """
+    path_flag = "/" if pcap_path.startswith("/") else "\\"
+    pcaps_tmp = []
+    for case_name, case_lines in cases.items():
+        for line in case_lines:
+            if not line.get("用例名"):
+                continue
+            if line.get("执行状态") is not None and int(line["执行状态"]) != 1:
+                continue
+            if line.get("pcap"):
+                pcaps = "\n".join(map(
+                    lambda x: pcap_path.rstrip(path_flag) + path_flag + x.lstrip(path_flag),
+                    line["pcap"].split()))
+                if path_flag == "\\":
+                    pcaps = pcaps.replace("/", path_flag)
+                pcaps_tmp.append(pcaps)
+    return pcaps_tmp
