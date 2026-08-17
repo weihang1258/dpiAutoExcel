@@ -3,8 +3,10 @@
 # @Desc: 策略下发公共模块 - 注册表/替换/聚合/四阶段下发确认
 # 13 类策略类型注册表（英文 key + 中文别名兼容），见 POLICY_TYPE_REGISTRY / ALIAS_ZH2EN
 
+import os
 import random
 import re
+import time
 from typing import NamedTuple
 
 from device.dpi_constants import (
@@ -20,6 +22,16 @@ class PolicyRow(NamedTuple):
     policy_id: str
     policy_type: str
     policy_text: str
+
+
+# 聚合结果批次（aggregate_policies 返回 value；plaintext 供业务钩子读取）
+class RuleFileBatch(NamedTuple):
+    policies: list      # bytes 列表（下发用）
+    plaintext: list     # 替换后明文列表（业务钩子读，如 bzip 提取 commandid）
+    action: str
+    stat: str
+    md5check: bool
+    stat_offset: str    # "" 或 "oversea"
 
 # 13 类英文注册表（v4.2 定稿命名）
 # subst: marex-full / marex-blur / fz_block_fields / commandId-head / raw
@@ -281,75 +293,91 @@ def _infer_type_from_text(text: str) -> str:
 
 
 def aggregate_policies(policy_rows: list, ctx: dict) -> dict:
-    """按规则文件聚合替换后的策略，文件内去重。
-
-    Args:
-        policy_rows: extract_policies() 的返回
-        ctx: substitute_policy() 的上下文
-
-    Returns:
-        {rule_file: {"policies": [bytes, ...], "action": str,
-                     "stat": str, "md5check": bool}}
-    """
+    """按规则文件聚合替换后的策略，文件内去重。返回 {rule_file: RuleFileBatch}。
+    plaintext 是替换后明文副本（供业务钩子读取）。"""
     agg = {}
     for policy_id, policy_type, policy_text in policy_rows:
         spec = get_policy_spec(policy_type)
         rule_file = spec["rule_file"]
         if rule_file not in agg:
-            agg[rule_file] = {"policies": [], "action": None,
-                              "stat": spec["stat"], "md5check": spec["md5check"]}
+            agg[rule_file] = {
+                "policies": [], "plaintext": [], "action": None,
+                "stat": spec["stat"], "md5check": spec["md5check"],
+                "stat_offset": spec.get("stat_offset", ""),
+            }
         if spec["action_kind"] == "parse":
             action = get_action_from_marex(policy_text)
         else:
             action = spec["action"]
         agg[rule_file]["action"] = action
-        agg[rule_file]["policies"].append(
-            substitute_policy(policy_text, policy_id, spec["subst"], ctx).encode("utf-8"))
-    for info in agg.values():
-        info["policies"] = list(dict.fromkeys(info["policies"]))
+        text = substitute_policy(policy_text, policy_id, spec["subst"], ctx)
+        agg[rule_file]["plaintext"].append(text)
+        agg[rule_file]["policies"].append(text.encode("utf-8"))
+    for rule_file, info in agg.items():
+        # 按明文去重（等价旧 bytes 去重）
+        seen, keep_text = set(), []
+        for t in info["plaintext"]:
+            if t not in seen:
+                seen.add(t)
+                keep_text.append(t)
+        info["plaintext"] = keep_text
+        info["policies"] = [t.encode("utf-8") for t in keep_text]
+        agg[rule_file] = RuleFileBatch(**info)
     return agg
 
 
-def _stat_zero(info, stat_dpi_xsa):
-    """返回 (func, expect, args) 用于等0。oversea 偏移仅 MAREX_VPN_BLOCK，本次不触发。"""
-    if info["stat"] == "get_policy_total":
-        return stat_dpi_xsa.get_policy_total, "0", info["action"]
-    return stat_dpi_xsa.adms_idc_debug2dict, "0", "adms_allrule_num"
+def _oversea_offset(dpi_xsa, rule_file):
+    """跨境内置规则数偏移（log_key.py:656-658 语义）。dpi_xsa 为 None 返回 0。"""
+    if dpi_xsa is None:
+        return 0
+    cmd = "cat vpn_block_inner.rule|grep vpn_block -c"
+    return int(dpi_xsa.cmd(cmd, cwd=os.path.dirname(rule_file)).strip() or 0)
 
 
-def _stat_loaded(info, stat_dpi_xsa):
-    """返回 (func, expect, args) 用于等N。"""
-    n = str(len(info["policies"]))
-    if info["stat"] == "get_policy_total":
-        return stat_dpi_xsa.get_policy_total, n, info["action"]
-    return stat_dpi_xsa.adms_idc_debug2dict, n, "adms_allrule_num"
+def deploy_policies(agg: dict, dpi_xsa, stat_dpi_xsa, *,
+                    clear_scope="loaded", extra_clear=None) -> None:
+    """四阶段下发确认。clear_scope="all" 时先清空 action2policyfile 全部文件。
+    extra_clear: 只清不载清单（isfile 守卫、清空、不等统计、不加载）。
+    stat="none" 的文件：跳过清空/等待，直接下发+sleep(3)。"""
 
+    # extra_clear 旁路（只清不载）
+    for path in (extra_clear or []):
+        if dpi_xsa.isfile(path):
+            dpi_xsa.marex_policy_update(policy=[], path=path)
 
-def deploy_policies(agg: dict, dpi_xsa, stat_dpi_xsa) -> None:
-    """四阶段下发确认：5a 统一清空 → 5b 串行等0 → 5c 批量下发 → 5d 串行等N。
+    none_files = [f for f, b in agg.items() if b.stat == "none"]
+    wait_files = [f for f, b in agg.items() if b.stat != "none"]
 
-    Args:
-        agg: aggregate_policies() 的返回
-        dpi_xsa: Dpi 实例（有 marex_policy_update）
-        stat_dpi_xsa: CheckDpiStat 实例（有 get_policy_total/adms_idc_debug2dict）
-    """
-    # 5a 统一清空（本次实际下发策略的文件）
-    for rule_file, info in agg.items():
+    if clear_scope == "all":
+        for policyfile in action2policyfile.values():
+            dpi_xsa.marex_policy_update(policy=[], path=policyfile)
+
+    # 5a 清空（仅统计确认类）
+    for rule_file in wait_files:
         dpi_xsa.marex_policy_update(policy=[], path=rule_file)
-
-    # 5b 串行等0
-    for rule_file, info in agg.items():
-        func, expect, arg = _stat_zero(info, stat_dpi_xsa)
-        wait_until(func, expect, 2, 60, arg)
-
+    # 5b 等0
+    for rule_file in wait_files:
+        info = agg[rule_file]
+        offset = _oversea_offset(dpi_xsa, rule_file) if info.stat_offset == "oversea" else 0
+        if info.stat == "get_policy_total":
+            wait_until(stat_dpi_xsa.get_policy_total, str(0 + offset), 2, 60, info.action)
+        else:
+            wait_until(stat_dpi_xsa.adms_idc_debug2dict, "0", 2, 60, "adms_allrule_num")
     # 5c 批量下发
     for rule_file, info in agg.items():
-        dpi_xsa.marex_policy_update(policy=info["policies"], path=rule_file, md5check=info["md5check"])
-
-    # 5d 串行等N
-    for rule_file, info in agg.items():
-        func, expect, arg = _stat_loaded(info, stat_dpi_xsa)
-        wait_until(func, expect, 2, 60, arg)
+        dpi_xsa.marex_policy_update(policy=info.policies, path=rule_file, md5check=info.md5check)
+    # 5d 等N
+    for rule_file in wait_files:
+        info = agg[rule_file]
+        offset = _oversea_offset(dpi_xsa, rule_file) if info.stat_offset == "oversea" else 0
+        n = str(len(info.policies) + offset)
+        if info.stat == "get_policy_total":
+            wait_until(stat_dpi_xsa.get_policy_total, n, 2, 60, info.action)
+        else:
+            wait_until(stat_dpi_xsa.adms_idc_debug2dict, n, 2, 60, "adms_allrule_num")
+    # stat=none 收尾 sleep
+    if none_files:
+        time.sleep(3)
 
 
 def extract_pcaps(cases: dict, pcap_path: str) -> list:
