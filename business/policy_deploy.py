@@ -1,49 +1,120 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 # @Desc: 策略下发公共模块 - 注册表/替换/聚合/四阶段下发确认
-# 当前仅实现 active log 用到的三类策略（监测/过滤/反诈封堵），其余类型迁移时补充（spec 10.1）
+# 13 类策略类型注册表（英文 key + 中文别名兼容），见 POLICY_TYPE_REGISTRY / ALIAS_ZH2EN
 
 import re
 
-from device.dpi_constants import action2policyfile, fz_block_rulefile
+from device.dpi_constants import (
+    action2policyfile, fz_block_rulefile, ip_block_rulefile,
+    fz_monitor_rulefile, ip_monitor_rulefile, fz_blurmatch_rulefile,
+    fz_action_txtfile, fz_template_txtfile, ip_segment_txtfile,
+)
 from utils.common import wait_until
 from utils.marex_helper import get_action_from_marex
 
-# 策略类型注册表：key=用例"策略类型"列取值
-# 监测/过滤 同为 eu_policy.rule（多对一，聚合时合并），"过滤"为 blk=enable 封堵语义
-# rule_file: 规则文件路径（callable 或 str，见 get_policy_spec）
-# action_kind: "parse"=从规则解析真实action，"virtual"=虚拟action仅流程路由
-# subst: 替换方式，"marex-full" / "fz_block_fields"
-# stat: 统计方式，"get_policy_total" / "adms_allrule_num"
-# md5check: 下发时是否校验 md5
+# 13 类英文注册表（v4.2 定稿命名）
+# subst: marex-full / marex-blur / fz_block_fields / commandId-head / raw
+# stat: get_policy_total / adms_allrule_num / none(仅下发+sleep)
 POLICY_TYPE_REGISTRY = {
-    "监测": {
+    "monitor": {
         "rule_file": lambda: action2policyfile["eu_plc"],
-        "action_kind": "parse",
-        "subst": "marex-full",
-        "stat": "get_policy_total",
-        "md5check": False,
+        "action_kind": "parse", "subst": "marex-full",
+        "stat": "get_policy_total", "md5check": False,
     },
-    "过滤": {
+    "filter": {
         "rule_file": lambda: action2policyfile["eu_plc"],
-        "action_kind": "parse",
-        "subst": "marex-full",
-        "stat": "get_policy_total",
-        "md5check": False,
+        "action_kind": "parse", "subst": "marex-full",
+        "stat": "get_policy_total", "md5check": False,
     },
-    "反诈封堵(域名)": {
+    "pcap_capture": {
+        "rule_file": lambda: action2policyfile["pcapdump"],
+        "action_kind": "parse", "subst": "marex-full",
+        "stat": "get_policy_total", "md5check": False,
+    },
+    "traffic_mirror": {
+        "rule_file": lambda: action2policyfile["mirr"],
+        "action_kind": "parse", "subst": "marex-full",
+        "stat": "get_policy_total", "md5check": False,
+    },
+    "cross_border_block": {
+        "rule_file": lambda: action2policyfile["vpn_block"],
+        "action_kind": "parse", "subst": "marex-full",
+        "stat": "get_policy_total", "stat_offset": "oversea", "md5check": False,
+    },
+    "antifraud_block_domain": {
         "rule_file": lambda: fz_block_rulefile,
-        "action_kind": "virtual",
-        "action": "VIRTUAL_FZ_BLOCK_DOMAIN",
-        "subst": "fz_block_fields",
-        "stat": "adms_allrule_num",
-        "md5check": True,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_BLOCK_DOMAIN",
+        "subst": "fz_block_fields", "stat": "adms_allrule_num", "md5check": True,
+    },
+    "antifraud_block_ip": {
+        "rule_file": lambda: ip_block_rulefile,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_BLOCK_IP",
+        "subst": "commandId-head", "stat": "adms_allrule_num", "md5check": True,
+    },
+    "antifraud_monitor_domain": {
+        "rule_file": lambda: fz_monitor_rulefile,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_MONITOR_DOMAIN",
+        "subst": "commandId-head", "stat": "adms_allrule_num", "md5check": True,
+    },
+    "antifraud_monitor_ip": {
+        "rule_file": lambda: ip_monitor_rulefile,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_MONITOR_IP",
+        "subst": "commandId-head", "stat": "adms_allrule_num", "md5check": True,
+    },
+    "antifraud_blur_match": {
+        "rule_file": lambda: fz_blurmatch_rulefile,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_BLURMATCH",
+        "subst": "marex-blur", "stat": "adms_allrule_num", "md5check": True,
+    },
+    "antifraud_action": {
+        "rule_file": lambda: fz_action_txtfile,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_ACTION",
+        "subst": "raw", "stat": "none", "md5check": True,
+    },
+    "antifraud_template": {
+        "rule_file": lambda: fz_template_txtfile,
+        "action_kind": "virtual", "action": "VIRTUAL_FZ_TEMPLATE",
+        "subst": "raw", "stat": "none", "md5check": True,
+    },
+    "ip_segment": {
+        "rule_file": lambda: ip_segment_txtfile,
+        "action_kind": "virtual", "action": "VIRTUAL_IP_SEGMENT",
+        "subst": "raw", "stat": "none", "md5check": True,
     },
 }
 
+# 中文旧名 -> 英文（兼容期：老用例/老调用过渡用）
+ALIAS_ZH2EN = {
+    "监测": "monitor", "过滤": "filter", "抓包": "pcap_capture",
+    "镜像": "traffic_mirror", "跨境阻断": "cross_border_block",
+    "反诈封堵(域名)": "antifraud_block_domain", "反诈封堵(IP)": "antifraud_block_ip",
+    "反诈监测(域名)": "antifraud_monitor_domain", "反诈监测(IP)": "antifraud_monitor_ip",
+    "反诈模糊匹配": "antifraud_blur_match", "反诈动作": "antifraud_action",
+    "反诈模板": "antifraud_template", "IP段": "ip_segment",
+}
+
+# action 反查映射（老写法 A/B 适配器用；type_col 为 None 时查第二维）
+ACTION_TO_TYPE = {
+    ("eu_plc", "monit"): "monitor",
+    ("eu_plc", "filt"): "filter",
+    ("mirr", None): "traffic_mirror",
+    ("pcapdump", None): "pcap_capture",
+    ("vpn_block", None): "cross_border_block",
+}
+
+# 导入期校验：非法 subst/stat 组合在导入即失败（loudly fail）
+_VALID_SUBST = {"marex-full", "marex-blur", "fz_block_fields", "commandId-head", "raw"}
+_VALID_STAT = {"get_policy_total", "adms_allrule_num", "none"}
+for _k, _e in POLICY_TYPE_REGISTRY.items():
+    assert _e["subst"] in _VALID_SUBST, f"非法 subst: {_k}"
+    assert _e["stat"] in _VALID_STAT, f"非法 stat: {_k}"
+
 
 def get_policy_spec(policy_type: str) -> dict:
-    """返回注册表条目的浅拷贝，rule_file 已解析为字符串路径。"""
+    """返回注册表条目的浅拷贝，rule_file 已解析为字符串路径。
+    支持中文别名（兼容期）。未知类型 KeyError（loudly fail）。"""
+    policy_type = ALIAS_ZH2EN.get(policy_type, policy_type)
     entry = dict(POLICY_TYPE_REGISTRY[policy_type])
     entry["rule_file"] = entry["rule_file"]() if callable(entry["rule_file"]) else entry["rule_file"]
     return entry
