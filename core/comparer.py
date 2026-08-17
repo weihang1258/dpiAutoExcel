@@ -125,6 +125,21 @@ def compare_exp(exp_log_list: list, act_log_list: list, case: list, head2col: di
                                            exp_log_list[i][k.replace("act_", "exp_")], (255, 0, 0)))
                     else:
                         result_list.append((case[i]["row"], head2col[k], v, (255, 255, 255)))
+                elif name.startswith("pattern_"):
+                    # 正则模式比对：exp 值为正则模式串，act 值 fullmatch（v4.2 5.4 节）
+                    exp_val = exp_log_list[i]["exp_" + name]
+                    try:
+                        ok = re.fullmatch(exp_val, str(v)) is not None
+                    except re.error as e:
+                        ok = False
+                        mark.append(f"{k}：期望模式非法正则({e})：{exp_val}")
+                    if not ok and not any(k in m for m in mark):
+                        mark.append(f"{k}：实际值{v}不匹配期望模式{exp_val}")
+                        result_list.append((case[i]["row"], head2col[k], v, (255, 0, 0)))
+                        result_list.append((case[i]["row"], head2col[k.replace("act_", "exp_")],
+                                           exp_val, (255, 0, 0)))
+                    else:
+                        result_list.append((case[i]["row"], head2col[k], v, (255, 255, 255)))
                 else:
                     exp_val = exp_log_list[i]["exp_" + name]
                     if time_fields and k in time_fields:
