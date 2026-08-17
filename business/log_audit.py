@@ -332,7 +332,8 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
                 else:
                     policy_dict[action] = [command]
             for key in policy_dict.keys():
-                policy_dict[key] = list(map(lambda x: x.encode("utf-8"), policy_dict[key]))
+                # 去重：多用例重复行只下发一次（修复累积重复 bug）
+                policy_dict[key] = [x.encode("utf-8") for x in dict.fromkeys(policy_dict[key])]
 
         # 清空策略
         if dpi_xsa.isfile(fz_block_rulefile):
