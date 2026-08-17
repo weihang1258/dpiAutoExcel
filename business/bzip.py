@@ -284,8 +284,9 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
             for key in policy_dict.keys():
                 # 去重：多用例重复行只下发一次（修复累积重复 bug）
-                policy_dict[key] = list(x.encode("utf-8") for x in dict.fromkeys(policy_dict[key]))
-                logger.info(f"{key}策略：\n%s" % ("\n".join(policy_dict[key])))
+                deduped = list(dict.fromkeys(policy_dict[key]))
+                logger.info(f"{key}策略：\n%s" % ("\n".join(deduped)))
+                policy_dict[key] = [x.encode("utf-8") for x in deduped]
 
             # 更新upload.rule
             logtype2dpath = dict()
