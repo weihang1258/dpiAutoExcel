@@ -158,6 +158,23 @@ def substitute_policy(policy: str, policy_id: str, subst: str, ctx: dict) -> str
             raise RuntimeError(f"不支持策略类型：{fields[4]}")
         return "|".join(fields)
 
+    if subst == "commandId-head":
+        # gwfz 场景：每行行首数字替换为 policy_id（log_key.py:731 语义）
+        return "\n".join(
+            re.sub(r"^\d+", policy_id, line) for line in policy.split("\n")
+        )
+
+    if subst == "marex-blur":
+        # fz_blurmatch.rule：id= 替换 + 行首 1+后6位（log_key.py:733 语义）
+        out = re.sub(r"(?<=id=)\d+", policy_id, policy)
+        out = "\n".join(
+            re.sub(r"^\d+", "1" + policy_id[-6:], line) for line in out.split("\n")
+        )
+        return out
+
+    if subst == "raw":
+        return policy
+
     raise ValueError(f"未知替换方式：{subst}")
 
 
