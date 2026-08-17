@@ -175,7 +175,7 @@ def substitute_policy(policy: str, policy_id: str, subst: str, ctx: dict) -> str
         # 与 log_key.py:632-634 逐字一致
         policy = re.sub(r"hid=\d+,", f"hid={ctx['houseid_inner']},", policy)
         policy = re.sub(r"^\d+\s", f"{'1' + policy_id[-6:]} ", policy)
-        policy = re.sub(r"(?<=cid=)\d+,|(?<=prex=)\d+|(?<=vpnId=)\d+,", f"{policy_id},", policy)
+        policy = re.sub(r"(?<=cid=)\d+,|(?<=prex=)\d+,|(?<=vpnId=)\d+,", f"{policy_id},", policy)
         return policy
 
     if subst == "fz_block_fields":
