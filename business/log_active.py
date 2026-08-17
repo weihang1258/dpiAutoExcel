@@ -266,7 +266,9 @@ def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用�
     dpi_xsa.putfo(fl=io.BytesIO(eu_active_resource_rule.encode("utf-8")), remotepath=eu_active_resource_rulefile, overwrite=False)
 
     # 策略提取/替换/聚合/下发（公共模块）
-    policy_rows = extract_policies(cases)
+    # actdomain 发包 sheet 为"策略ID/策略类型/策略"三列直读（写法 C），
+    # 用 split_lines=False 直读列提取；None 行自动跳过，不按 split_lines 逐行推断
+    policy_rows = extract_policies(cases, split_lines=False)
     if policy_rows:
         ctx = {
             "houseid_inner": houseid_inner,

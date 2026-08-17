@@ -229,8 +229,15 @@ def extract_policies(cases: dict, *, policy_col="策略", type_col="策略类型
 
 
 def _infer_type_from_text(text: str) -> str:
-    """从策略内容反查类型；查不出抛 ValueError。"""
+    """从策略内容反查类型；查不出抛 ValueError。
+
+    注意：action 解析为 None 时也显式抛 ValueError，不进入
+    get_type_from_marex（marex_helper 既有陷阱：early-return 时 res 未赋值
+    会 UnboundLocalError 崩溃）。保持与既有 ValueError 同文案，统一可诊断。
+    """
     action = get_action_from_marex(text)
+    if action is None:
+        raise ValueError(f"无法识别策略类型：{text[:80]}")
     ptype = get_type_from_marex(text) if action == "eu_plc" else None
     key = (action, ptype)
     if key in ACTION_TO_TYPE:
