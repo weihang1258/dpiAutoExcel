@@ -225,8 +225,10 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
             # 获取业务策略
             # 策略收集（组件化：随机 ID + 逐行反查，与原 random.randint 语义等价）
+            # first_row_gate：真实 bzip sheet 为 forward-fill 形态（只首行填 用例名/执行状态，
+            # 后续行用例名=None、策略分散全行），用 case[0] 做门后收集全部行策略（老代码语义）
             policy_rows = extract_policies(cases, infer_type=True, id_mode="random",
-                                           split_lines=True)
+                                           split_lines=True, first_row_gate=True)
             policy_dict = dict()
             commandid2logfiletype = dict()
             darea2flag = {"1": "is", "2": "ds", "3": "ns"}

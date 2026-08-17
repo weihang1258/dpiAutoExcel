@@ -222,13 +222,16 @@ def substitute_policy(policy: str, policy_id: str, subst: str, ctx: dict) -> str
 def extract_policies(cases: dict, *, policy_col="策略", type_col="策略类型",
                      id_col="策略ID", infer_type=False, id_mode="column",
                      first_row_only=False, col_as_type=False,
-                     split_lines=True) -> list:
+                     split_lines=True, first_row_gate=False) -> list:
     """从用例行提取策略行，统一输出 [PolicyRow(policy_id, policy_type, policy_text), ...]
 
     三种老形态 + 写法 C 由参数组合表达：
       老 monitor/filter: first_row_only=True, type_col=None（sheet 名默认类型由调用方传
                         default_type，或 infer_type=True 逐行反查）
       老 audit/bzip:    infer_type=True, id_mode="random", split_lines=True
+                        真实 Excel 为 forward-fill 形态（只首行填 用例名/执行状态，后续行
+                        用例名=None、策略分散全行）-> 必须配 first_row_gate=True，
+                        用 case[0] 做门后收集全部行策略（老代码语义，见 task-10-review）
       写法 C:           split_lines=False（类型/ID 直读列）
       gwfz 17 列:       col_as_type=True（列名当类型，Task 4 实现）
     类型空且反查不出 -> ValueError（列出该行内容，不静默跳过）。
@@ -249,11 +252,22 @@ def extract_policies(cases: dict, *, policy_col="策略", type_col="策略类型
                         rows.append(PolicyRow(str(line.get("commandId") or ""), key, text.strip()))
         return rows
     for case_name, case_lines in cases.items():
+        if not case_lines:
+            continue
+        # first_row_gate: 用 case[0] 做门（老 forward-fill 语义：整 case 只判首行
+        # 用例名 + 执行状态==1），通过后收集 case_lines 全部行的策略字段，
+        # 不要求行级 用例名/执行状态（后续行 None 也被收集）。
+        if first_row_gate:
+            head = case_lines[0]
+            if not head.get("用例名"):
+                continue
+            if head.get("执行状态") is not None and int(head["执行状态"]) != 1:
+                continue
         lines_to_scan = case_lines[:1] if first_row_only else case_lines
         for line in lines_to_scan:
-            if not line.get("用例名"):
+            if not first_row_gate and not line.get("用例名"):
                 continue
-            if line.get("执行状态") is not None and int(line["执行状态"]) != 1:
+            if not first_row_gate and line.get("执行状态") is not None and int(line["执行状态"]) != 1:
                 continue
             raw = line.get(policy_col)
             if not raw:
