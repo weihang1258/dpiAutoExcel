@@ -3,7 +3,9 @@
 # @Desc: 策略下发公共模块 - 注册表/替换/聚合/四阶段下发确认
 # 13 类策略类型注册表（英文 key + 中文别名兼容），见 POLICY_TYPE_REGISTRY / ALIAS_ZH2EN
 
+import random
 import re
+from typing import NamedTuple
 
 from device.dpi_constants import (
     action2policyfile, fz_block_rulefile, ip_block_rulefile,
@@ -11,7 +13,13 @@ from device.dpi_constants import (
     fz_action_txtfile, fz_template_txtfile, ip_segment_txtfile,
 )
 from utils.common import wait_until
-from utils.marex_helper import get_action_from_marex
+from utils.marex_helper import get_action_from_marex, get_type_from_marex
+
+# 策略提取结果行（extract_policies 统一输出）
+class PolicyRow(NamedTuple):
+    policy_id: str
+    policy_type: str
+    policy_text: str
 
 # 13 类英文注册表（v4.2 定稿命名）
 # subst: marex-full / marex-blur / fz_block_fields / commandId-head / raw
@@ -126,7 +134,7 @@ def substitute_policy(policy: str, policy_id: str, subst: str, ctx: dict) -> str
     Args:
         policy: 策略字符串（未编码）
         policy_id: 用例"策略ID"列取值
-        subst: "marex-full" / "fz_block_fields"
+        subst: "marex-full" / "fz_block_fields" / "commandId-head" / "marex-blur" / "raw"
         ctx: {"houseid_inner": str, "hid": str, "sip": str, "dip": str,
               "host": str, "url": str}，按需使用
     """
@@ -178,25 +186,56 @@ def substitute_policy(policy: str, policy_id: str, subst: str, ctx: dict) -> str
     raise ValueError(f"未知替换方式：{subst}")
 
 
-def extract_policies(cases: dict) -> list:
-    """从用例行中提取策略行（策略类型非空且策略非空、用例执行状态=1）。
+def extract_policies(cases: dict, *, policy_col="策略", type_col="策略类型",
+                     id_col="策略ID", infer_type=False, id_mode="column",
+                     first_row_only=False, col_as_type=False,
+                     split_lines=True) -> list:
+    """从用例行提取策略行，统一输出 [PolicyRow(policy_id, policy_type, policy_text), ...]
 
-    Args:
-        cases: p_excel["sheet_name2cases"][sheet_name]，{用例名: [行dict, ...]}
-
-    Returns:
-        [(策略ID, 策略类型, 策略原文), ...]，按用例顺序、行顺序
+    三种老形态 + 写法 C 由参数组合表达：
+      老 monitor/filter: first_row_only=True, type_col=None（sheet 名默认类型由调用方传
+                        default_type，或 infer_type=True 逐行反查）
+      老 audit/bzip:    infer_type=True, id_mode="random", split_lines=True
+      写法 C:           split_lines=False（类型/ID 直读列）
+      gwfz 17 列:       col_as_type=True（列名当类型，Task 4 实现）
+    类型空且反查不出 -> ValueError（列出该行内容，不静默跳过）。
     """
     rows = []
     for case_name, case_lines in cases.items():
-        for line in case_lines:
+        lines_to_scan = case_lines[:1] if first_row_only else case_lines
+        for line in lines_to_scan:
             if not line.get("用例名"):
                 continue
             if line.get("执行状态") is not None and int(line["执行状态"]) != 1:
                 continue
-            if line.get("策略类型") and line.get("策略"):
-                rows.append((line.get("策略ID"), line["策略类型"], line["策略"]))
+            raw = line.get(policy_col)
+            if not raw:
+                continue
+            texts = raw.strip().split("\n") if split_lines else [raw.strip()]
+            declared_type = line.get(type_col) if (type_col and not split_lines) else None
+            for text in texts:
+                if declared_type:
+                    ptype = ALIAS_ZH2EN.get(declared_type, declared_type)
+                elif infer_type:
+                    ptype = _infer_type_from_text(text)
+                else:
+                    raise ValueError(f"无法识别策略类型（未声明且未开反查）：{text[:80]}")
+                if id_mode == "random":
+                    pid = str(random.randint(10000000, 99999999))
+                else:
+                    pid = str(line.get(id_col) or "")
+                rows.append(PolicyRow(pid, ptype, text))
     return rows
+
+
+def _infer_type_from_text(text: str) -> str:
+    """从策略内容反查类型；查不出抛 ValueError。"""
+    action = get_action_from_marex(text)
+    ptype = get_type_from_marex(text) if action == "eu_plc" else None
+    key = (action, ptype)
+    if key in ACTION_TO_TYPE:
+        return ACTION_TO_TYPE[key]
+    raise ValueError(f"无法识别策略类型：{text[:80]}")
 
 
 def aggregate_policies(policy_rows: list, ctx: dict) -> dict:
