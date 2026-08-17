@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 # @Desc: 策略下发公共模块 - 注册表/替换/聚合/四阶段下发确认
-# 当前仅实现 active log 用到的两类策略，其余类型迁移时补充（spec 10.1）
+# 当前仅实现 active log 用到的三类策略（监测/过滤/反诈封堵），其余类型迁移时补充（spec 10.1）
 
 import re
 
@@ -10,6 +10,7 @@ from utils.common import wait_until
 from utils.marex_helper import get_action_from_marex
 
 # 策略类型注册表：key=用例"策略类型"列取值
+# 监测/过滤 同为 eu_policy.rule（多对一，聚合时合并），"过滤"为 blk=enable 封堵语义
 # rule_file: 规则文件路径（callable 或 str，见 get_policy_spec）
 # action_kind: "parse"=从规则解析真实action，"virtual"=虚拟action仅流程路由
 # subst: 替换方式，"marex-full" / "fz_block_fields"
@@ -17,6 +18,13 @@ from utils.marex_helper import get_action_from_marex
 # md5check: 下发时是否校验 md5
 POLICY_TYPE_REGISTRY = {
     "监测": {
+        "rule_file": lambda: action2policyfile["eu_plc"],
+        "action_kind": "parse",
+        "subst": "marex-full",
+        "stat": "get_policy_total",
+        "md5check": False,
+    },
+    "过滤": {
         "rule_file": lambda: action2policyfile["eu_plc"],
         "action_kind": "parse",
         "subst": "marex-full",

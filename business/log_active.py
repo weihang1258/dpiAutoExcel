@@ -34,7 +34,7 @@ from device.dpi_constants import (
     commoninfo_rulefile, eu_active_resource_rulefile, pcip_ipsegsfile, fz_block_rulefile,
     action2policyfile, provinceId2provID
 )
-from business.policy_deploy import extract_policies, aggregate_policies, deploy_policies, extract_pcaps
+from business.policy_deploy import extract_policies, aggregate_policies, deploy_policies, extract_pcaps, get_policy_spec
 
 logger = setup_logging(log_file_path="log/log_active.log", logger_name="log_active")
 
@@ -270,12 +270,19 @@ def log_active(p_excel: dict, sheets_sendpkt, sheets_actdomain_list, path="用�
     if policy_rows:
         ctx = {
             "houseid_inner": houseid_inner,
-            "hid": dpi_xsa.cmd("cat /opt/dpi/xsaconf/rule/house_ipsegs.txt |grep '|' |tail -n 1|awk -F '|' '{print $2}'").strip(),
-            "sip": config["ip_sip"],
-            "dip": config["ip_dip"],
-            "host": config["block_host"],
-            "url": config["block_url"],
+            "hid": "",
+            "sip": "",
+            "dip": "",
+            "host": "",
+            "url": "",
         }
+        # 仅当存在 fz_block_fields 替换方式的策略行时才读设备 hid 与配置四项
+        if any(get_policy_spec(t)["subst"] == "fz_block_fields" for _, t, _ in policy_rows):
+            ctx["hid"] = dpi_xsa.cmd("cat /opt/dpi/xsaconf/rule/house_ipsegs.txt |grep '|' |tail -n 1|awk -F '|' '{print $2}'").strip()
+            ctx["sip"] = config["ip_sip"]
+            ctx["dip"] = config["ip_dip"]
+            ctx["host"] = config["block_host"]
+            ctx["url"] = config["block_url"]
         agg = aggregate_policies(policy_rows, ctx)
         logger.info(f"策略聚合结果：{list(agg.keys())}")
         deploy_policies(agg, dpi_xsa, stat_dpi_xsa)
