@@ -15,7 +15,6 @@ import io
 import json
 import logging
 import os
-import random
 import re
 import time
 from itertools import chain
@@ -40,8 +39,9 @@ from device.dpi_constants import (
     uploadfile, reportfile, house_ipsegsfile, pcip_ipsegsfile,
     comon_inifile, ydcommoninfo_rulefile, commoninfo_rulefile,
     access_log_rulefile, xsa_jsonfile, fz_block_rulefile,
-    action2policyfile, provinceId2provID, bzip_ipsegsfile
+    provinceId2provID, bzip_ipsegsfile
 )
+from business.policy_deploy import extract_policies, aggregate_policies, deploy_policies
 
 logger = setup_logging(log_file_path="log/bzip.log", logger_name="bzip")
 
@@ -224,26 +224,18 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
             dpi_xsa.marex_policy_update(policy=ipsegs_list, path=house_ipsegsfile, md5check=True)
 
             # 获取业务策略
-            policys = list()
+            # 策略收集（组件化：随机 ID + 逐行反查，与原 random.randint 语义等价）
+            policy_rows = extract_policies(cases, infer_type=True, id_mode="random",
+                                           split_lines=True)
             policy_dict = dict()
             commandid2logfiletype = dict()
             darea2flag = {"1": "is", "2": "ds", "3": "ns"}
 
-            for case_name, case in cases.items():
-                if "策略" not in case[0] or not case[0]["用例名"] or (case[0]["执行状态"] and int(case[0]["执行状态"])) != 1:
-                    continue
+            # 替换 + 聚合（组件）：得到每文件的明文副本
+            agg = aggregate_policies(policy_rows, {"houseid_inner": houseid_inner})
+            replaced_lines = [t for b in agg.values() for t in b.plaintext]
 
-                for command in list(map(lambda x: x["策略"], case)):
-                    if type(command) == str:
-                        commands = command.strip().split("\n")
-                    else:
-                        continue
-                    commands = list(map(lambda x: re.sub(r"hid=\d+,", f"hid={houseid_inner},", x), commands))
-                    commands = list(map(lambda x: re.sub(r"^\d+\s", f"{random.randint(1000000, 9999999)} ", x), commands))
-                    commands = list(map(lambda x: re.sub(r"(?<=cid=)\d+,|(?<=prex=)\d+,", f"{random.randint(10000000, 99999999)},", x), commands))
-                    policys += commands
-
-            for command in policys:
+            for command in replaced_lines:
                 commandid = re.search(r"(?<=cid=)\d+|(?<=prex=)\d+", command).group()
                 action = get_action_from_marex(command)
                 if action in policy_dict:
@@ -282,11 +274,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                 elif action == "pcapdump" and config.get(f"{sheet_name}_ispc", None) and dpimode in ("com_cmcc_is",):
                     commandid2logfiletype[commandid] = f"pcapdump_{darea2flag[darea]}_pc"
 
-            for key in policy_dict.keys():
-                # 去重：多用例重复行只下发一次（修复累积重复 bug）
-                deduped = list(dict.fromkeys(policy_dict[key]))
-                logger.info(f"{key}策略：\n%s" % ("\n".join(deduped)))
-                policy_dict[key] = [x.encode("utf-8") for x in deduped]
+            logger.info("bzip策略：\n%s" % ("\n".join(replaced_lines)))
 
             # 更新upload.rule
             logtype2dpath = dict()
@@ -459,19 +447,11 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                     wait_not_until(dpi_xdr.cmd, '', step=1, timeout=120, args=cmd)
                     wait_not_until(dpi_xdr.cmd, '-1\n', step=1, timeout=120, args=cmd)
 
-            # 清空策略
-            logger.info("清空策略")
-            if dpi_xsa.isfile(fz_block_rulefile):
-                logger.info(f"清空idc_fz策略：{fz_block_rulefile}")
-                dpi_xsa.marex_policy_update(policy=[], path=fz_block_rulefile)
-            for policyfile in action2policyfile.values():
-                dpi_xsa.marex_policy_update(policy=[], path=policyfile)
-
+            # 下发（组件：清空+等0+下发+等N，clear_scope=all 保持原清全部语义）
             logger.info("业务策略加载")
-            for action, policys in policy_dict.items():
-                wait_until(stat_dpi_xsa.get_policy_total, "0", 2, 60, action)
-                dpi_xsa.marex_policy_update(policy=policys, path=action2policyfile[action])
-                wait_until(stat_dpi_xsa.get_policy_total, str(len(policys)), 2, 60, action)
+            if dpi_xsa.isfile(fz_block_rulefile):
+                dpi_xsa.marex_policy_update(policy=[], path=fz_block_rulefile)
+            deploy_policies(agg, dpi_xsa, stat_dpi_xsa, clear_scope="all")
             time.sleep(2)
 
             # 记录开始时间
