@@ -118,6 +118,27 @@ for _k, _e in POLICY_TYPE_REGISTRY.items():
     assert _e["subst"] in _VALID_SUBST, f"非法 subst: {_k}"
     assert _e["stat"] in _VALID_STAT, f"非法 stat: {_k}"
 
+# gwfz 规则文件列名 -> 英文 key（col_as_type 模式用；_add/_del 变体按后缀映射）
+GWFZ_COL2TYPE = {
+    "fz_block.rule": "antifraud_block_domain",
+    "fz_block_add.rule": "antifraud_block_domain",   # 变体：见 GWFZ_COL_SUFFIX
+    "fz_block_del.rule": "antifraud_block_domain",
+    "ip_block.rule": "antifraud_block_ip",
+    "ip_block_add.rule": "antifraud_block_ip",
+    "ip_block_del.rule": "antifraud_block_ip",
+    "fz_monitor.rule": "antifraud_monitor_domain",
+    "fz_monitor_add.rule": "antifraud_monitor_domain",
+    "fz_monitor_del.rule": "antifraud_monitor_domain",
+    "ip_monitor.rule": "antifraud_monitor_ip",
+    "ip_monitor_add.rule": "antifraud_monitor_ip",
+    "ip_monitor_del.rule": "antifraud_monitor_ip",
+    "fz_blurmatch.rule": "antifraud_blur_match",
+    "fz_blurmatch_add.rule": "antifraud_blur_match",
+    "fz_action.txt": "antifraud_action",
+    "ip_segment.txt": "ip_segment",
+    "fz_template.txt": "antifraud_template",
+}
+
 
 def get_policy_spec(policy_type: str) -> dict:
     """返回注册表条目的浅拷贝，rule_file 已解析为字符串路径。
@@ -201,6 +222,20 @@ def extract_policies(cases: dict, *, policy_col="策略", type_col="策略类型
     类型空且反查不出 -> ValueError（列出该行内容，不静默跳过）。
     """
     rows = []
+    if col_as_type:
+        for case_name, case_lines in cases.items():
+            for line in case_lines:
+                if not line.get("用例名") or str(line.get("执行状态", "")) != "1":
+                    continue  # gwfz 语义：str()!="1" 跳过（含 "1.0"）
+                for col, key in GWFZ_COL2TYPE.items():
+                    raw = line.get(col)
+                    if not raw:
+                        continue
+                    for text in raw.strip().split("\n"):
+                        if not text.strip():
+                            continue
+                        rows.append(PolicyRow(str(line.get("commandId") or ""), key, text.strip()))
+        return rows
     for case_name, case_lines in cases.items():
         lines_to_scan = case_lines[:1] if first_row_only else case_lines
         for line in lines_to_scan:
