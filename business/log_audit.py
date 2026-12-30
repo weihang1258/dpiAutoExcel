@@ -132,6 +132,8 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
         ignore_fields = config.get(f"{sheet_name}_ignore_fields", None)
         length_fields = config.get(f"{sheet_name}_length_fields", None)
         time_fields = config.get(f"{sheet_name}_time_fields", None)
+        # 上报日志版本号，配置里没填时用 3.2
+        audit_version = str(config.get(f"{sheet_name}_version") or "3.2")
 
         cases = sheet_name2cases[sheet_name]
         exp_heads = list()
@@ -144,6 +146,11 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
 
         # DPI环境初始化
         if sum(list(map(lambda x: 1 if x[0]["执行状态"] and int(x[0]["执行状态"]) == 1 else 0, cases.values()))) > 0:
+            # 记录开始时间（DPI 重启前取：DPI 启动期消化存量队列产生的日志操作时间会早于启动完成时刻，
+            # 窗口起点须覆盖到这一段，否则启动期的 ACTIVESTATE 等自报日志会落在窗口外被误判）
+            time_s = int(dpi_xsa.cmd('date +%s').strip())
+            logger.info(f"开始时间：{time_s}（{datetime.datetime.fromtimestamp(time_s).strftime('%Y-%m-%d %H:%M:%S')}）")
+
             devconfig_tmp = dict()
             tmp = config[sheet_name + "_devconfig"].split(",") if config[sheet_name + "_devconfig"] else []
 
@@ -203,7 +210,8 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
         uploadrule_list = list()
         if config.get(f"{sheet_name}_uploadrule", None):
             uploadrule_list = config.get(f"{sheet_name}_uploadrule", "").strip().split("\n")
-            logger.info("upload策略加载：\n%s" % ("\n".join(uploadrule_list)))
+            logger.info("upload策略加载：\n%s" % ("\n".join(
+                re.sub(r"^(\S+\s+\S+\s+\S+\s+\S+)\s+\S+", r"\1 ****", x) for x in uploadrule_list)))
             uploadrule = ""
             for i in uploadrule_list:
                 if "AUDIT" in i:
@@ -359,9 +367,8 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
             else:
                 keyvalue_headNos = None
 
-        # 统计日志文件数量
+        # 统计日志文件数量（上报目录已在上方 rm -rf，起始数恒为 0）
         logfilecount_s = '0'
-        txtfilecount_s = '0'
         logger.info(f"{path_log}\t开始时日志文件数量：{logfilecount_s}")
 
         # 统计xdr上的fopen_ok数量
@@ -369,8 +376,6 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
         count_fopen_ok = dpi_xdr.cmd(cmd)
 
         dpimode = dpi_xsa.get_dpimode()
-        # 记录开始时间
-        time_s = int(dpi_xsa.cmd('date +%s').strip())
 
         logger.info("执行发包")
         pcaps_tmp = list()
@@ -449,7 +454,6 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
             time_e = int(dpi_xsa.cmd('date +%s').strip())
             # 预期值提取
             logger.info("预期值提取")
-            exp_fileNames = list()
             for line in dpi_xsa.cmd("cat /var/log/dpi.log|grep uploadFileToSftpServe|grep -v AUDIT|awk -F 'uploadFileToSftpServer:' '{print $2}'").strip().split("\n"):
                 logger.info(line)
                 line_split = line.strip().split("/")
@@ -465,13 +469,15 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
                         continue
                     filedir = fileType
                     fileName = f"/{filedir}/{fileName}"
-                    exp_log_list.append(dict(zip(exp_heads, ["3.2", idcId, houseid, "17258709496298640003", "1", "10",
+                    # 设备 logId 为 32 位（operateType + 00000 + deviceId + 20 位时间戳），表头 exp_len_logId 走 len_ 只比长度
+                    exp_log_id = f"100000{deviceId.rjust(6, '0')}" + "0" * 20
+                    exp_log_list.append(dict(zip(exp_heads, [audit_version, idcId, houseid, exp_log_id, "1", "10",
                                                              deviceId.rjust(6, "0"), "", "", dev_ip, "", fileName,
                                                              fileType, "1", "2024-09-09 16:35:38", "2024-09-09 16:35:38"])))
-                    exp_log_list.append(dict(zip(exp_heads, ["3.2", idcId, houseid, "17258709496298640003", "1", "10",
+                    exp_log_list.append(dict(zip(exp_heads, [audit_version, idcId, houseid, exp_log_id, "1", "10",
                                                              deviceId.rjust(6, "0"), "", "", dev_ip, "", fileName,
                                                              fileType, "3", "2024-09-09 16:35:38", "2024-09-09 16:35:38"])))
-                    exp_log_list.append(dict(zip(exp_heads, ["3.2", idcId, houseid, "17258709496298640003", "1", "10",
+                    exp_log_list.append(dict(zip(exp_heads, [audit_version, idcId, houseid, exp_log_id, "1", "10",
                                                              deviceId.rjust(6, "0"), "", "", dev_ip, "", fileName,
                                                              fileType, "2", "2024-09-09 16:35:38", "2024-09-09 16:35:38"])))
 
@@ -504,25 +510,27 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
                         DeviceType = "1"
 
                     fileName = f"/{filedir}/{fileName}"
+                    # 设备 logId 为 32 位，exp_len_LogId 走 len_ 只比长度
+                    exp_log_id = f"100000{deviceId.rjust(6, '0')}" + "0" * 20
                     if dpimode == "com_cucc_isbns":
-                        exp_log_list.append(dict(zip(exp_heads, ["17262161740020720024", houseid, DeviceType,
+                        exp_log_list.append(dict(zip(exp_heads, [exp_log_id, houseid, DeviceType,
                                                                  deviceId.rjust(6, "0"), dev_ip, fileName, fileType,
                                                                  "1", "1753360226", "1"])))
-                        exp_log_list.append(dict(zip(exp_heads, ["17262161740020720024", houseid, DeviceType,
+                        exp_log_list.append(dict(zip(exp_heads, [exp_log_id, houseid, DeviceType,
                                                                  deviceId.rjust(6, "0"), dev_ip, fileName, fileType,
                                                                  "3", "1753360226", "1"])))
-                        exp_log_list.append(dict(zip(exp_heads, ["17262161740020720024", houseid, DeviceType,
+                        exp_log_list.append(dict(zip(exp_heads, [exp_log_id, houseid, DeviceType,
                                                                  deviceId.rjust(6, "0"), dev_ip, fileName, fileType,
                                                                  "2", "1753360226", "1"])))
                     else:
                         DeviceType = "1"
-                        exp_log_list.append(dict(zip(exp_heads, ["17262161740020720024", houseid, DeviceType,
+                        exp_log_list.append(dict(zip(exp_heads, [exp_log_id, houseid, DeviceType,
                                                                  deviceId.rjust(6, "0"), dev_ip, fileName, fileType,
                                                                  "1", "1753360226"])))
-                        exp_log_list.append(dict(zip(exp_heads, ["17262161740020720024", houseid, DeviceType,
+                        exp_log_list.append(dict(zip(exp_heads, [exp_log_id, houseid, DeviceType,
                                                                  deviceId.rjust(6, "0"), dev_ip, fileName, fileType,
                                                                  "3", "1753360226"])))
-                        exp_log_list.append(dict(zip(exp_heads, ["17262161740020720024", houseid, DeviceType,
+                        exp_log_list.append(dict(zip(exp_heads, [exp_log_id, houseid, DeviceType,
                                                                  deviceId.rjust(6, "0"), dev_ip, fileName, fileType,
                                                                  "2", "1753360226"])))
 
@@ -662,27 +670,28 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
                 if monitor_filterlog_succ_cnt and len(sockettype2log.get("5", [])) != 1:
                     mark.append(f"monitor_filterlog_succ_cnt：{monitor_filterlog_succ_cnt}，实际日志条数：{len(sockettype2log.get('5', []))}")
                 for act_FileType, act_FileNames in sockettype2log.items():
+                    exp_log_id = f"100000{deviceId.rjust(6, '0')}" + "0" * 20
                     if dpimode == "com_cucc_isbns":
                         for act_FileName in act_FileNames:
                             exp_log_list.append(dict(zip(exp_heads,
-                                                         ["17262161740020720021", houseid, "1", deviceId.rjust(6, "0"),
+                                                         [exp_log_id, houseid, "1", deviceId.rjust(6, "0"),
                                                           dev_ip, act_FileName, act_FileType, "1", "1753360226", "1"])))
                             exp_log_list.append(dict(zip(exp_heads,
-                                                         ["17262161740020720021", houseid, "1", deviceId.rjust(6, "0"),
+                                                         [exp_log_id, houseid, "1", deviceId.rjust(6, "0"),
                                                           dev_ip, act_FileName, act_FileType, "3", "1753360226", "1"])))
                             exp_log_list.append(dict(zip(exp_heads,
-                                                         ["17262161740020720021", houseid, "1", deviceId.rjust(6, "0"),
+                                                         [exp_log_id, houseid, "1", deviceId.rjust(6, "0"),
                                                           dev_ip, act_FileName, act_FileType, "2", "1753360226", "1"])))
                     else:
                         for act_FileName in act_FileNames:
                             exp_log_list.append(dict(zip(exp_heads,
-                                                         ["17262161740020720021", houseid, "1", deviceId.rjust(6, "0"),
+                                                         [exp_log_id, houseid, "1", deviceId.rjust(6, "0"),
                                                           dev_ip, act_FileName, act_FileType, "1", "1753360226"])))
                             exp_log_list.append(dict(zip(exp_heads,
-                                                         ["17262161740020720021", houseid, "1", deviceId.rjust(6, "0"),
+                                                         [exp_log_id, houseid, "1", deviceId.rjust(6, "0"),
                                                           dev_ip, act_FileName, act_FileType, "3", "1753360226"])))
                             exp_log_list.append(dict(zip(exp_heads,
-                                                         ["17262161740020720021", houseid, "1", deviceId.rjust(6, "0"),
+                                                         [exp_log_id, houseid, "1", deviceId.rjust(6, "0"),
                                                           dev_ip, act_FileName, act_FileType, "2", "1753360226"])))
 
             exp_sortheads = list(map(lambda x: "exp" + x[3:], config.get(f"{sheet_name}_sort_flag", None).split(",")))

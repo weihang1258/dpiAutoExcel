@@ -71,15 +71,18 @@ def pcap_send(client, pcaps, uplink_iface, downlink_iface=None, mbps=50,
     for i in range(len(pcaps_remote)):
         pcap_remote = pcaps_remote[i]
         logger.info(f"发包 {i + 1}/{len(pcaps_remote)}：{pcap_remote}")
-    logger.info((sl.scapy_send(pcaps=pcaps_remote, uplink_iface=uplink_iface,
-                              downlink_iface=downlink_iface, uplink_vlan=uplink_vlan,
-                              downlink_vlan=downlink_vlan, mbps=mbps, verbose=verbose,
-                              force_ip_src=force_ip_src, force_ip_dst=force_ip_dst,
-                              force_sport=force_sport, force_dport=force_dport,
-                              force_build_flow=force_build_flow,
-                              enable_pcap_cache=enable_pcap_cache,
-                              pcap_cache_dir=pcap_cache_dir, bufsize=bufsize)))
+    ret = sl.scapy_send(pcaps=pcaps_remote, uplink_iface=uplink_iface,
+                        downlink_iface=downlink_iface, uplink_vlan=uplink_vlan,
+                        downlink_vlan=downlink_vlan, mbps=mbps, verbose=verbose,
+                        force_ip_src=force_ip_src, force_ip_dst=force_ip_dst,
+                        force_sport=force_sport, force_dport=force_dport,
+                        force_build_flow=force_build_flow,
+                        enable_pcap_cache=enable_pcap_cache,
+                        pcap_cache_dir=pcap_cache_dir, bufsize=bufsize)
+    logger.info(ret)
     sl.client.close()
+    if isinstance(ret, dict) and ret.get("status") in ("error", "timeout"):
+        raise RuntimeError(f"发包失败（{ret.get('status')}）：{ret.get('message', ret)}")
 
 
 def tcpreplay(ssh, pcaps, eth, M=None, x=None, p=None, splitflag=None):

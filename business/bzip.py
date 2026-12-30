@@ -194,10 +194,12 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
             bzip_log_write_path = xdrtxtlog.get("bzip_log_write_path", "/opt/dpi/xdrtxtlog")
 
             # 杀死采集进程和采集保护进程，注释 crontab 定时启动项，避免干扰 bzip 日志生成
+            # msms_collect.py 的 get_eu_bc_file 任务每10分钟会把 /home/BZIP 的 txt 改名 .upload 并删 .ok，
+            # 测试发包期间（约8分钟）正好撞上，统计文件会被抢走，必须一并杀掉
             logger.info("注释 crontab 中 aop_client.sh 启动项")
             dpi_xsa.cmd(r"sed -i 's/^\([^#].*aop_client\.sh\)/#\1/' /etc/crontab")
-            logger.info("杀死采集保护进程(aop_client.sh)和采集进程(client_collect.py)")
-            dpi_xsa.cmd(r"ps -ef | grep -E 'aop_client\.sh|client_collect\.py' | grep -v grep | awk '{print $2}' | xargs -r kill -9")
+            logger.info("杀死采集保护进程(aop_client.sh)和采集进程(client_collect.py、msms_collect.py)")
+            dpi_xsa.cmd(r"ps -ef | grep -E 'aop_client\.sh|client_collect\.py|msms_collect\.py' | grep -v grep | awk '{print $2}' | xargs -r kill -9")
 
             # 等待流超时
             logger.info("等待流超时(%s ms)" % (timeout_flow * 2))
@@ -716,9 +718,10 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
                     if not logfiletype:
                         raise RuntimeError(f"策略id：{key[0]}不存在")
 
+                    # d_port 由 struct 解出为 int，实际值来自文本为 str，统一转字符串再比对
                     exp_log = dict(zip(exp_heads,
-                                       [deviceId.rjust(6, "0")] + list(key) + [str(value), str(LOGTYPE2NUM.get(logfiletype, logfiletype)), "socket",
-                                                                               gettime(4)]))
+                                       [deviceId.rjust(6, "0")] + [str(x) for x in key] + [str(value), str(LOGTYPE2NUM.get(logfiletype, logfiletype)), "socket",
+                                                                                             gettime(4)]))
                     logger.info(exp_log)
                     exp_log_list.append(exp_log)
 
@@ -729,8 +732,19 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
             # 等待 ok 文件出现（确认 txt 文件写入完成）
             logger.info("等待 ok 文件生成:超时时间%ss" % (bzip_count_time * 2))
-            wait_not_until(dpi_xsa.cmd, expect_value="0\n", step=2, timeout=bzip_count_time * 2,
-                           args="ls {}/*.ok 2>/dev/null | wc -l".format(dpath_log))
+            ok_dir = dpath_log
+            try:
+                wait_not_until(dpi_xsa.cmd, expect_value="0\n", step=2, timeout=bzip_count_time * 2,
+                               args="ls {}/*.ok 2>/dev/null | wc -l".format(dpath_log))
+            except RuntimeError:
+                # 超时后给出明确原因：统计目录里没有任何文件，说明 DPI 的 bzip 统计线程没有产出
+                txt_cnt = dpi_xsa.cmd("ls {} 2>/dev/null | wc -l".format(ok_dir)).strip()
+                raise RuntimeError(
+                    f"bzip统计文件未生成：等待{bzip_count_time * 2}秒，{ok_dir}目录里始终没有.ok文件"
+                    f"（当前目录内容：{txt_cnt}个文件）。"
+                    f"DPI的bzip统计线程（xdrtxtlog.bzip_count_enable=1，写入路径{bzip_log_write_path}）没有产出统计文件，"
+                    f"请检查DPI侧bzip统计功能是否工作，或测试流量是否命中了bzip策略IP段"
+                )
 
             # 通过 ok 文件名确定已完成的 txt 文件
             cmd = "ls *.ok"

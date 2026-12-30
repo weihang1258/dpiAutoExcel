@@ -692,7 +692,54 @@ def rst_check(pcap, direction):
     return err_list[:200]
 
 
-def compare_pcap(pcap_exp, pcap_act, flowsplit=False, ignore_syn=False, **kwargs):
+def _reorder_handshake(rd_pkts, pkt_no_list):
+    """将流内三次握手包（S、SA、空A）按握手顺序重排到流头部。
+
+    镜像抓包时 SA 可能先于 S 被抓到，导致流内包序与实际发送顺序不一致。
+
+    Args:
+        rd_pkts: 包列表
+        pkt_no_list: 流内的包序号列表
+
+    Returns:
+        list: 重排后的包序号列表
+    """
+    tmp_syn_list = [None, None, None]
+    seq_tmp = None
+    pop_list = list()
+    s = copy.deepcopy(pkt_no_list)
+    for i in range(len(pkt_no_list)):
+        pktNo = pkt_no_list[i]
+        pkt = rd_pkts[pktNo]
+        if pkt.haslayer("TCP") and pkt["TCP"].flags.flagrepr() == "S":
+            tmp_syn_list[0] = pktNo
+            seq_tmp = pkt["TCP"].seq + 1
+            pop_list.append(i)
+        elif pkt.haslayer("TCP") and pkt["TCP"].flags.flagrepr() == "SA":
+            tmp_syn_list[1] = pktNo
+            seq_tmp = pkt["TCP"].ack
+            pop_list.append(i)
+        elif pkt.haslayer("TCP") and pkt["TCP"].flags.flagrepr() == "A" and pkt[
+            "TCP"].seq == seq_tmp and len(pkt["TCP"].payload) == 0:
+            tmp_syn_list[2] = pktNo
+            pop_list.append(i)
+        else:
+            pass
+    for i in sorted(pop_list)[::-1]:
+        pkt_no_list.pop(i)
+    for syn in tmp_syn_list[::-1]:
+        if syn is not None:
+            pkt_no_list.insert(0, syn)
+    d = copy.deepcopy(pkt_no_list)
+    if len(s) != len(d):
+        logger.debug(s)
+        logger.debug(pop_list)
+        logger.debug(tmp_syn_list)
+        logger.debug(d)
+    return pkt_no_list
+
+
+def compare_pcap(pcap_exp, pcap_act, flowsplit=False, ignore_syn=False, ignore_handshake_disorder=False, **kwargs):
     """比较两个 PCAP 文件。
 
     Args:
@@ -700,6 +747,9 @@ def compare_pcap(pcap_exp, pcap_act, flowsplit=False, ignore_syn=False, **kwargs
         pcap_act: 实际 PCAP 文件路径或包列表
         flowsplit: 是否按流分割
         ignore_syn: 是否忽略 SYN 包
+        ignore_handshake_disorder: 是否忽略三次握手乱序（镜像抓包时 SA 可能先于 S 被抓到，
+                                   导致建流方向判定颠倒、逐包对比错位）。True 时对预期和
+                                   实际两侧的流内包序都做握手重排
         **kwargs: 其他参数，用于指定特定层的期望值，如 TCP={seq: 1000}
 
     Raises:
@@ -732,42 +782,14 @@ def compare_pcap(pcap_exp, pcap_act, flowsplit=False, ignore_syn=False, **kwargs
         pktNo_exp = tmp["pktNo"]
 
         # 针对发生包的syn有乱序的自动排序调整
-        if ignore_syn:
-            tmp_syn_list = [None, None, None]
-            seq_tmp = None
-            pop_list = list()
-            s = copy.deepcopy(pktNo_exp)
-            for i in range(len(pktNo_exp)):
-                pktNo = pktNo_exp[i]
-                pkt_exp = rd_exp[pktNo]
-                if pkt_exp.haslayer("TCP") and pkt_exp["TCP"].flags.flagrepr() == "S":
-                    tmp_syn_list[0] = pktNo
-                    seq_tmp = pkt_exp["TCP"].seq + 1
-                    pop_list.append(i)
-                elif pkt_exp.haslayer("TCP") and pkt_exp["TCP"].flags.flagrepr() == "SA":
-                    tmp_syn_list[1] = pktNo
-                    seq_tmp = pkt_exp["TCP"].ack
-                    pop_list.append(i)
-                elif pkt_exp.haslayer("TCP") and pkt_exp["TCP"].flags.flagrepr() == "A" and pkt_exp[
-                    "TCP"].seq == seq_tmp and len(pkt_exp["TCP"].payload) == 0:
-                    tmp_syn_list[2] = pktNo
-                    pop_list.append(i)
-                else:
-                    pass
-            for i in sorted(pop_list)[::-1]:
-                pktNo_exp.pop(i)
-            for syn in tmp_syn_list[::-1]:
-                if syn is not None:
-                    pktNo_exp.insert(0, syn)
-            d = copy.deepcopy(pktNo_exp)
-            if len(s) != len(d):
-                logger.debug(s)
-                logger.debug(pop_list)
-                logger.debug(tmp_syn_list)
-                logger.debug(d)
+        if ignore_syn or ignore_handshake_disorder:
+            pktNo_exp = _reorder_handshake(rd_exp, pktNo_exp)
 
         if flowname in tables_act:
             pktNo_act = tables_act[flowname]["pktNo"]
+            # 镜像抓包侧同样可能出现握手乱序（SA 先于 S 被抓到），对比前同样重排
+            if ignore_handshake_disorder:
+                pktNo_act = _reorder_handshake(rd_act, pktNo_act)
         else:
             err_list.append(f"实际pcap中无流信息{flowname}")
             break
@@ -1092,7 +1114,8 @@ def get_http_response_fields(load):
     res = dict()
     http, _ = load.split(b'\r\n\r\n', 1)
     http_lines = http.split(b'\r\n')
-    version, code, description = http_lines[0].split()
+    # 状态行描述可能含空格（如 HTTP/1.1 206 Partial Content），只切前两刀
+    version, code, description = http_lines[0].split(maxsplit=2)
     res['version'] = version
     res['code'] = code
     res['description'] = description

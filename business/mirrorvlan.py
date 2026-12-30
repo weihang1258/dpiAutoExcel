@@ -320,7 +320,7 @@ def mirrorvlan(p_excel: dict, sheets=("mirrorvlan",), path="用例", newpath=Non
                 logger.info("pcap包对比检查")
                 try:
                     compare_pcap(pcap_exp=pkts_exp, pcap_act=pkts_act, flowsplit=True, Dot1Q={"vlan": vlan},
-                                 ignore_syn=False)
+                                 ignore_syn=False, ignore_handshake_disorder=True)
                 except Exception as e:
                     logger.info(e)
                     mark.append(e)

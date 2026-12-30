@@ -43,13 +43,8 @@ def main():
     # 需要声明为 hidden-import 的第三方模块
     hidden_imports = [
         "playwright",
-        "openpyxl",
-        "yaml",
-        "requests",
         "bs4",
         "ntplib",
-        "dpiinstall",
-        "extract_release_path",
     ]
     hidden_args = []
     for mod in hidden_imports:

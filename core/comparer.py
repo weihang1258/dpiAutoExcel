@@ -98,7 +98,7 @@ def compare_exp(exp_log_list: list, act_log_list: list, case: list, head2col: di
                         time_act = int(time.mktime(time.strptime(v, '%Y-%m-%d %H:%M:%S')))
                     else:
                         raise RuntimeError(f"name:{name},value:{v},请检查脚本！")
-                    if time_act <= time_s and time_act > time_e:
+                    if time_act < time_s or time_act > time_e:
                         mark.append(f"{k}：{v}，时间不准确！")
                         result_list.append((case[i]["row"], head2col[k], v, (255, 0, 0)))
                         result_list.append((case[i]["row"], head2col[k.replace("act_", "exp_")],
