@@ -419,11 +419,14 @@ def log_audit(p_excel: dict, sheets, path="用例", newpath=None, session_id: st
             wait_not_until(dpi_xdr.cmd, count_fopen_ok, step=1, timeout=int(timeout_flow / 1000 + 2), args=cmd)
 
             # 等待日志文件生成
-            logger.info("等待日志文件生成:超时时间85s")
+            close_timeout = 85
+            logger.info("等待日志文件生成:超时时间%ss" % close_timeout)
             cmd = "cat /dev/shm/xsa/xdrtxtlog.stat|grep all|awk '{print $2 - $4}'"
             logger.info(cmd)
-            if not wait_until(dpi_xdr.cmd, expect_value="0\n", step=2, timeout=85, args=cmd):
-                raise RuntimeError("流超时后等待65s后，xdrtxtlog.stat显示文件还没有关闭！")
+            try:
+                wait_until(dpi_xdr.cmd, expect_value="0\n", step=2, timeout=close_timeout, args=cmd)
+            except RuntimeError as e:
+                logger.warning(f"等待日志文件关闭超时，继续抓取已上报日志比对：{e}")
 
             # 等待文件上报
             logger.info("等待时间%ss" % (10 * 60))

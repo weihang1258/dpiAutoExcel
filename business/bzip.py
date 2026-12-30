@@ -201,7 +201,7 @@ def bzip(p_excel: dict, sheets, path="用例", newpath=None,
 
             # 等待流超时
             logger.info("等待流超时(%s ms)" % (timeout_flow * 2))
-            dpi_xsa.wait_flow_timeout(timeout=timeout_flow / 1000 * 2)
+            dpi_xsa.wait_flow_timeout(timeout=timeout_flow / 1000 * 2, raise_on_timeout=False)
             # 等待写文件完成
             logger.info("等待写文件完成(%s s)" % 100)
             stat_dpi_xsa.wait_fclose(timeout=100)

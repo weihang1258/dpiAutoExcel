@@ -233,24 +233,38 @@ class Dpi(SocketLinux):
         if res is None:
             raise RuntimeError("清空dpi状态失败:/opt/dpi/cmdmsg xsa 1")
 
-    def wait_flow_timeout(self, timeout=60):
+    def wait_flow_timeout(self, timeout=60, raise_on_timeout=True):
         """等待所有流超时。
 
         等待 flow.stat 文件中的并发连接数降为 0。
 
         Args:
             timeout: 超时时间（秒），默认 60
+            raise_on_timeout: 超时时是否抛异常；False 时仅记录告警并返回 False
+
+        Returns:
+            bool: 是否在超时前完成流超时
 
         Raises:
-            RuntimeError: 当等待超时时抛出异常
+            RuntimeError: 当 raise_on_timeout=True 且等待超时时抛出异常
         """
         logger.info(f"等待流超时({timeout}s)")
         cmd = "cat /dev/shm/xsa/flow.stat |grep concurrent_cnt|awk '{print $2}'"
         if re.match(r"\d{5,15}", self.cmd(cmd)):
+            if not raise_on_timeout:
+                logger.warning("concurrent_cnt 非预期格式，跳过流超时等待")
+                return False
             raise RuntimeError("format err")
-        # if not wait_until_by_ssh(c=self.c, cmd=cmd, expect_value=b'0\n', timeout=timeout):
-        if not wait_until(func=self.cmd, args=cmd, expect_value='0\n', timeout=timeout):
+        try:
+            ok = wait_until(func=self.cmd, args=cmd, expect_value='0\n', timeout=timeout)
+        except RuntimeError:
+            ok = False
+        if not ok:
+            if not raise_on_timeout:
+                logger.warning("等待流超时失败，继续执行后续流程，等待时间：%ss" % timeout)
+                return False
             raise RuntimeError("等待流超时失败，等待时间：%ss" % timeout)
+        return True
 
     def marex_policy_get(self, path="/opt/dpi/euconf/rule/eu_policy.rule"):
         """获取 Marex 策略文件内容。

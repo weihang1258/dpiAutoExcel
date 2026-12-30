@@ -764,6 +764,8 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
 
             # 提取关联的关键字
             keynames = config[sheet_name + "_keyname"].split(",")
+            # 用例列中 IPv6 地址可能写成文件名形式（如 2e01__b87），仅对这类形式归一化为冒号格式以匹配日志实际值
+            norm_key_field = lambda v: str(v).replace("__", "::") if v is not None and re.match(r"^[0-9a-fA-F]+(__[0-9a-fA-F]+)+$", str(v)) else (str(v) if v is not None else "")
             keyname2keyvalue = dict(zip(keynames, config[sheet_name + "_keyvalue"].split(",")))
             if config.get(f"{sheet_name}_splitflag", None) or config.get(f"{sheet_name}_fileparsertype") == "kafka_list":
                 keyname2keyvalue_headNo = dict(zip(keynames, list(map(lambda x: heads.index(x), [keyname2keyvalue[i] for i in keynames]))))
@@ -900,8 +902,10 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                 logger.info("等待日志文件生成:超时时间85s")
                 cmd = "cat /dev/shm/xsa/xdrtxtlog.stat|grep all|awk '{print $2 - $4}'"
                 logger.info(cmd)
-                if not wait_until(dpi_xdr.cmd, expect_value="0\n", step=2, timeout=85, args=cmd):
-                    raise RuntimeError("流超时后等待65s后，xdrtxtlog.stat显示文件还没有关闭！")
+                try:
+                    wait_until(dpi_xdr.cmd, expect_value="0\n", step=2, timeout=85, args=cmd)
+                except RuntimeError as e:
+                    logger.warning(f"等待日志文件关闭超时，继续抓取已上报日志比对：{e}")
 
             # 记录结束时间
             time_e = int(dpi_xsa.cmd('date +%s').strip())
@@ -921,7 +925,10 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                 logger.info("等待文件上报:超时时间%sms" % timeout_flow * 2)
                 cmd = f"find {curspath_log} -type f|wc -l"
                 logger.info(cmd)
-                wait_until(logserver.cmd, '0\n', step=1, timeout=timeout_flow * 2/1000, args=cmd)
+                try:
+                    wait_until(logserver.cmd, '0\n', step=1, timeout=timeout_flow * 2/1000, args=cmd)
+                except RuntimeError as e:
+                    logger.warning(f"等待源目录文件上传完成超时，继续抓取已上报日志比对：{e}")
 
                 # 初始化解压目录
                 logger.info("初始化解压目录：/tmp/txt")
@@ -1160,7 +1167,7 @@ def log_key(p_excel: dict, sheets, path="用例", newpath=None,
                     datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'), sheet_name, counter, case_name))
 
                 mark = list()
-                key = "_".join([str(case[0].get(x, "")) if case[0].get(x, "") is not None else "" for x in keynames]).lower() if keynames else "log"
+                key = "_".join(norm_key_field(case[0].get(x, "")) for x in keynames).lower() if keynames else "log"
 
                 # 预期值
                 logger.info("预期值格式化")

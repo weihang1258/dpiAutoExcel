@@ -53,14 +53,20 @@ class SheetHandler:
 
         # 特殊 sheet 需要额外参数
         if sheet_name == "actdomain发包":
-            sheets_actdomain_list = ["actdomain入向", "actdomain出向", "acturl入向", "acturl出向", "actdomain"]
+            sheets_actdomain_list = list(ACTDOMAIN_SUB_SHEETS)
             kwargs['sheets_actdomain_list'] = sheets_actdomain_list
             kwargs['sheets_sendpkt'] = "actdomain发包"
             kwargs.pop('sheets', None)  # log_active 不接受 sheets 参数
             if tmp_sheets is not None:
-                tmp_sheets.extend(sheets_actdomain_list)
+                for s in sheets_actdomain_list:
+                    if s not in tmp_sheets:
+                        tmp_sheets.append(s)
 
         return self.handler_func(**kwargs)
+
+
+# 活跃日志附属结果 sheet：由 "actdomain发包" 统一执行并回写结果，不作为独立任务执行
+ACTDOMAIN_SUB_SHEETS = ("actdomain入向", "actdomain出向", "acturl入向", "acturl出向", "actdomain")
 
 
 # Sheet Handler 映射表
@@ -130,6 +136,44 @@ def is_log_sheet(sheet_name):
 def is_policy_sheet(sheet_name):
     """检查是否为策略类 sheet"""
     return sheet_name in SHEET_GROUPS.get("策略", [])
+
+
+def _mark_sheet_failed(p_excel, sheet_name, shared_xls, reason):
+    """sheet 执行异常或无处理器时，仅将尚无结果的已勾选用例标为 Failed，不覆盖已写好的用例结果。"""
+    from core.result import _build_write_ops
+    head2col = p_excel.get("sheet_name2head2col", {}).get(sheet_name, {})
+    if "结果" not in head2col:
+        return
+    col_result = head2col["结果"]
+    col_note = head2col.get("备注")
+
+    # 汇总该 sheet 当前已有的结果（已落盘 + write_batch 待刷写缓存），避免覆盖 eu_policy 等逐条写入的结果
+    existing_result = {}
+    try:
+        sheet_grid = shared_xls.workbook.sheets[sheet_name].used_range.value or []
+        for r_idx, row_vals in enumerate(sheet_grid):
+            if isinstance(row_vals, list) and col_result < len(row_vals) and row_vals[col_result]:
+                existing_result[r_idx] = row_vals[col_result]
+    except Exception as e:
+        logger.warning(f"读取 sheet {sheet_name} 已有结果失败，按无结果处理：{e}")
+    for r, c, values, _color in getattr(shared_xls, "_pending_writes", {}).get(sheet_name, []):
+        if c <= col_result < c + len(values) and values[col_result - c]:
+            existing_result[r] = values[col_result - c]
+
+    rows_result, rows_note = {}, {}
+    for case_list in p_excel.get("sheet_name2cases", {}).get(sheet_name, {}).values():
+        first = case_list[0]
+        if first.get("执行状态", 0) in (0, "0", "", None):
+            continue
+        row = first["row"]
+        if row in existing_result:
+            continue
+        rows_result[row] = {col_result: "Failed"}
+        if col_note:
+            rows_note[row] = {col_note: reason}
+    write_ops = _build_write_ops(rows_note, (255, 255, 255)) + _build_write_ops(rows_result, (255, 0, 0))
+    if write_ops:
+        shared_xls.write_batch(sheet_index=sheet_name, write_ops=write_ops)
 
 
 def is_skip_sheet(sheet_name):
@@ -399,6 +443,10 @@ def run(excel_path, sheet=None):
             # 跳过不需要处理的 sheet
             if is_skip_sheet(sheet_name):
                 continue
+            # 活跃日志附属结果 sheet 由 actdomain发包 统一执行并回写结果
+            if sheet_name in ACTDOMAIN_SUB_SHEETS:
+                logger.info(f"sheet:{sheet_name} 由 actdomain发包 统一执行并回写结果，跳过单独执行")
+                continue
 
             # 开始时间
             start_time = time.time()
@@ -421,8 +469,16 @@ def run(excel_path, sheet=None):
                     import traceback
                     logger.error(f"执行 sheet {sheet_name} 失败: {e}")
                     logger.error(traceback.format_exc())
+                    try:
+                        _mark_sheet_failed(p_excel, sheet_name, shared_xls, f"执行异常中断：{e}")
+                    except Exception as mark_err:
+                        logger.error(f"回写 sheet {sheet_name} 异常结果失败: {mark_err}")
             else:
                 logger.error(f"sheet:{sheet_name} 未找到对应的处理器，将直接跳过")
+                try:
+                    _mark_sheet_failed(p_excel, sheet_name, shared_xls, "未找到对应的处理器，未执行")
+                except Exception as mark_err:
+                    logger.error(f"回写 sheet {sheet_name} 跳过原因失败: {mark_err}")
 
             # 每个 sheet 执行完后刷新写入并保存，避免进程崩溃丢失全部结果
             shared_xls.save(path=path_save)
